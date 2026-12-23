@@ -1,0 +1,68 @@
+{
+  "name": "sideview",
+  "version": "0.6.0",
+  "description": "Open-source, real-time visual companion for AI coding agents",
+  "license": "MIT",
+  "type": "module",
+  "bin": {
+    "sideview": "./dist/server/cli.js"
+  },
+  "files": [
+    "dist",
+    "docs",
+    "README.md",
+    "LICENSE",
+    "t3.example.json"
+  ],
+  "scripts": {
+    "dev": "tsx src/server/cli.ts",
+    "dev:client": "vite",
+    "build": "npm run build:server && npm run build:client",
+    "build:server": "tsc -p tsconfig.json",
+    "build:client": "vite build",
+    "start": "node dist/server/cli.js",
+    "demo": "node dist/server/cli.js --demo",
+    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.client.json",
+    "test": "vitest run",
+    "test:e2e": "vitest run tests/e2e.playwright.test.ts",
+    "bench:self": "node scripts/perf-budget.mjs"
+  },
+  "keywords": [
+    "ai",
+    "coding-agent",
+    "visualizer",
+    "t3-code",
+    "developer-tools",
+    "architecture"
+  ],
+  "dependencies": {
+    "@parcel/watcher": "^2.5.1",
+    "lucide-react": "^0.511.0",
+    "motion": "^12.15.0",
+    "oxc-parser": "^0.72.2",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0"
+  },
+  "peerDependencies": {
+    "playwright-core": ">=1.40.0"
+  },
+  "peerDependenciesMeta": {
+    "playwright-core": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.18",
+    "@types/react": "^19.1.4",
+    "@types/react-dom": "^19.1.5",
+    "@vitejs/plugin-react": "^4.5.0",
+    "playwright-core": "^1.66.1",
+    "tsx": "^4.19.4",
+    "typescript": "^5.8.3",
+    "vite": "^6.3.5",
+    "vitest": "^3.1.4"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}

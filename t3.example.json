@@ -1,0 +1,11 @@
+{
+  "scripts": [
+    {
+      "id": "sideview",
+      "name": "Sideview Companion",
+      "command": "npx sideview . --port 4310",
+      "previewUrl": "http://localhost:4310",
+      "autoOpenPreview": true
+    }
+  ]
+}
