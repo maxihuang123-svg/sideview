@@ -10,7 +10,7 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const EDITS = 25;
 const PAUSE_BETWEEN_EDITS_MS = 100;
@@ -24,8 +24,8 @@ if (!fs.existsSync(path.join(serverDist, "engine.js"))) {
   console.error("No compiled build found. Run `npm run build` first.");
   process.exit(1);
 }
-const { CompanionEngine } = await import(path.join(serverDist, "engine.js"));
-const { startSideviewServer } = await import(path.join(serverDist, "server.js"));
+const { CompanionEngine } = await import(pathToFileURL(path.join(serverDist, "engine.js")).href);
+const { startSideviewServer } = await import(pathToFileURL(path.join(serverDist, "server.js")).href);
 
 const TOPICS = [
   "Product", "Order", "Cart", "Customer", "Invoice", "Payment", "Shipment", "Review", "Coupon", "Category",
@@ -204,7 +204,7 @@ try {
   git("-c", "user.name=perf", "-c", "user.email=perf@localhost", "-c", "commit.gpgsign=false", "commit", "-qm", "init");
 
   const startedAt = performance.now();
-  engine = new CompanionEngine({ rootDir, port: 0, enableAgentContext: false });
+  engine = new CompanionEngine({ rootDir, port: 0, enableAgentContext: false, enableGit: true });
   await engine.start();
   server = await startSideviewServer({ engine, port: 0 });
   const startupMs = performance.now() - startedAt;

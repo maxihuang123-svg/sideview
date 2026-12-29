@@ -398,9 +398,9 @@ describe("project overview", () => {
 });
 
 describe("choosing between overview and active files", () => {
-  async function open(files: Record<string, string>) {
+  async function open(files: Record<string, string>, enableTraces = false) {
     const repo = tempRepo(files);
-    const engine = new CompanionEngine({ rootDir: repo.rootDir, port: 0, enableAgentContext: false, decisionCooldownMs: 0 });
+    const engine = new CompanionEngine({ rootDir: repo.rootDir, port: 0, enableAgentContext: false, enableTraces, decisionCooldownMs: 0 });
     await engine.start();
     cleanups.push(() => engine.stop());
     const server: SideviewHttpServer = await startSideviewServer({ engine, port: 0 });
@@ -496,13 +496,15 @@ describe("choosing between overview and active files", () => {
 
   it("does not mistake a branch name for the project while nobody is working", async () => {
     const repo = tempRepo(SHOP);
-    const engine = new CompanionEngine({ rootDir: repo.rootDir, port: 0, decisionCooldownMs: 0 });
     // Stands in for the agents and branches on the machine running the tests
     const onBranch: ContextAdapter = {
       name: "git",
       read: () => ({ prompt: "coupon codes", focusFiles: [], updatedAt: Date.now() }),
     };
-    engine["agentContext"]["adapters"].splice(0, Infinity, onBranch);
+    // Start from the isolated fixture. No session adapter may run in this test.
+    const engine = new CompanionEngine({
+      rootDir: repo.rootDir, port: 0, decisionCooldownMs: 0, enableAgentContext: true, contextAdapters: [onBranch],
+    });
     await engine.start();
     cleanups.push(() => engine.stop());
     expect(engine.getState()).toMatchObject({
@@ -525,7 +527,7 @@ describe("choosing between overview and active files", () => {
     git("init", "-q", "-b", "claude/coupon-codes");
     git("add", ".");
     git("-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-q", "-m", "Start");
-    const observer = new AgentContextObserver({ rootDir: repo.rootDir });
+    const observer = new AgentContextObserver({ rootDir: repo.rootDir, enabled: true });
     observer["adapters"].splice(0, 4);
     // Git gets a short time limit, so a busy machine may need a second try
     await expect.poll(() => observer.read(true), { timeout: 4000 }).toMatchObject({ source: "git", prompt: "coupon codes" });
@@ -563,7 +565,7 @@ describe("choosing between overview and active files", () => {
   });
 
   it("shows live traffic on the areas it passes through", async () => {
-    const { engine } = await open(SHOP);
+    const { engine } = await open(SHOP, true);
     const now = BigInt(Date.now()) * 1_000_000n;
     engine.ingestOtlpTraces({
       resourceSpans: [

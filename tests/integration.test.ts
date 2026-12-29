@@ -157,9 +157,12 @@ describe("Sideview end-to-end integration", () => {
     await engine.start();
     cleanups.push(() => engine.stop());
 
-    demo.startLoop(engine);
-    // Stage 1 runs immediately (Prisma schema -> Data view)
-    await new Promise((r) => setTimeout(r, 120));
+    await demo.startLoop(engine);
+    const server = await startSideviewServer({ engine, port: 0 });
+    cleanups.push(() => server.close());
+    expect((await fetch(server.url + "/api/ollama-models")).status).toBe(403);
+    expect((await fetch(demo.previewUrl + "/api/search?q=studio")).status).toBe(404);
+    expect(engine.getState().demoStep?.source).toContain("model Product");
     expect(engine.getState().dataModel.entities.length).toBe(2);
     expect(engine.getState().activeMode).toBe("data");
 
@@ -171,6 +174,10 @@ describe("Sideview end-to-end integration", () => {
     await demo.advance();
     expect(engine.getState().blueprint.edges.length).toBeGreaterThanOrEqual(3);
 
+    const search = await fetch(demo.previewUrl + "/api/search?q=studio");
+    expect(await search.json()).toMatchObject({ items: [{ title: "Studio Pro Headphones" }] });
+    expect((await fetch(demo.previewUrl + "/api/suggestions?q=studio")).status).toBe(404);
+
     // Stage 4 (Search UI -> Live Preview on /search)
     await demo.advance();
     expect(engine.getState().activeMode).toBe("preview");
@@ -180,9 +187,19 @@ describe("Sideview end-to-end integration", () => {
     await demo.advance();
     expect(engine.getState().activeMode).toBe("blueprint");
 
+    expect(await (await fetch(demo.previewUrl + "/api/suggestions?q=studio")).json())
+      .toEqual({ titles: ["Studio Pro Headphones"] });
+
     // Stage 6 (Benchmark -> Speed view)
     await demo.advance();
     expect(engine.getState().activeMode).toBe("speed");
     expect(engine.getState().speed.latest?.improved).toBe(true);
+    await demo.restart();
+    const reset = engine.getState();
+    expect(reset).toMatchObject({ activeMode: "data", demoStep: { index: 1 }, speed: { latest: null } });
+    expect(reset.moments.every((moment) => moment.mode === "data")).toBe(true);
+    expect((await fetch(demo.previewUrl + "/api/search?q=studio")).status).toBe(404);
+    await Promise.all([demo.advance(), demo.advance()]);
+    expect(engine.getState().demoStep?.index).toBe(3);
   });
 });

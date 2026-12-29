@@ -89,6 +89,7 @@ export interface PreviewState {
   embedBlockReason: string | null;
   authBlocked?: boolean;
   detectedSource: "manual" | "auto" | "none";
+  autoDetect?: boolean;
   buildStatus: "ok" | "updating" | "error";
   routes: string[];
   lastUpdatedFile: string | null;
@@ -123,7 +124,30 @@ export interface SpeedState {
   historyCount: number;
 }
 
+/** Coarse categories only. No raw tools, commands, arguments, URLs or responses. */
+export type AgentTask = "explore" | "inspect" | "plan" | "research" | "edit" | "check" | "build" |
+  "preview" | "review" | "delegate" | "setup" | "run";
+
+export interface AgentActivity {
+  source: "codex" | "claude-code";
+  task: AgentTask;
+  timestamp: number;
+  result: "requested" | "ok" | "error";
+}
+
+export interface ProjectActivity {
+  source: "project";
+  task: "writing" | "graphics" | "media" | "sheet" | "presentation" | "analysis" | "data" |
+    "screen" | "appearance" | "checks" | "requests" | "settings" | "work" | "measurements" | "files";
+  subject: string;
+  change: "added" | "updated" | "removed";
+  timestamp: number;
+}
+
+export type Activity = AgentActivity | ProjectActivity;
+
 export interface AgentContextState {
+  activity?: AgentActivity[];
   source: "claude-code" | "codex" | "opencode" | "cursor" | "git" | "manual" | "none";
   prompt: string | null;
   focusFiles: string[];
@@ -149,6 +173,7 @@ export interface GitSummary {
 }
 
 export interface MomentSnapshot {
+  demoIndex?: number;
   headline: string;
   caption: string;
   tone: HeaderTone;
@@ -192,10 +217,16 @@ export interface ControlState {
 
 export type HeaderTone = "active" | "preview" | "success" | "idle" | "updating";
 
+/** Only filled from the bundled synthetic fixtures. Real project code never rides the state stream. */
+export interface DemoStep {
+  index: number;
+  file: string;
+  source: string;
+}
+
 export interface VisualState {
   version: number;
   projectName: string;
-  projectRoot: string;
   headline: string;
   caption: string;
   tone: HeaderTone;
@@ -208,6 +239,12 @@ export interface VisualState {
   dataModel: DataModelState;
   speed: SpeedState;
   agentContext: AgentContextState;
+  agentContextEnabled: boolean;
+  activityOnly: boolean;
+  projectActivity: ProjectActivity[];
+  cacheEnabled: boolean;
+  gitEnabled: boolean;
+  tracesEnabled: boolean;
   git: GitSummary;
   moments: StoryMoment[];
   retryHint: RetryHint | null;
@@ -215,6 +252,8 @@ export interface VisualState {
   translator: TranslatorStatus;
   control: ControlState;
   demoMode: boolean;
+  demoStep?: DemoStep;
+  activityDemo?: { step: number; total: number; actions: AgentActivity[] };
   updatedAt: number;
 }
 
@@ -225,6 +264,7 @@ export interface ControlCommand {
     | "toggle_pin"
     | "set_goal"
     | "set_route"
+    | "disable_agent_context"
     | "set_preview_url"
     | "set_blueprint_scope";
   mode?: ViewMode;

@@ -1,4 +1,5 @@
 import path from "node:path";
+import { serviceUrl } from "../serviceUrl.js";
 import type {
   AgentContextState,
   BlueprintEdge,
@@ -71,10 +72,6 @@ function normalizeProvider(raw: unknown): TranslatorProvider | null {
 
 function isCloudProvider(value: string | null): value is CloudProvider {
   return value === "openai" || value === "anthropic" || value === "gemini";
-}
-
-function trimSlashes(url: string): string {
-  return url.trim().replace(/\/+$/, "");
 }
 
 /** What a source file offers, read from its exports: "Rank Products & Match Score". */
@@ -210,7 +207,7 @@ function buildDeterministicCaption(
     return {
       caption:
         changed.length > 0
-          ? `Shaping ${names.join(" & ")} data structure`
+          ? `Updated the ${names.join(" and ")} ${names.length > 1 ? "models" : "model"}`
           : `Storing ${dataModel.entities.length} data model${dataModel.entities.length === 1 ? "" : "s"} (${names.join(", ")})`,
       tone: changed.length > 0 ? "active" : "success",
     };
@@ -224,9 +221,10 @@ function buildDeterministicCaption(
         tone: "active",
       };
     }
-    const dir = s.improved ? "faster" : "slower";
+    const dir = s.afterValue < s.beforeValue ? "lower" : "higher";
     return {
-      caption: `${s.name} is ${Math.abs(s.deltaPercent)}% ${dir} (${s.beforeValue} → ${s.afterValue} ${s.unit})`,
+      caption: s.deltaPercent === 0 ? `${s.name} held steady at ${s.afterValue} ${s.unit}`
+          : `${s.name} is ${Math.abs(s.deltaPercent)}% ${dir} (${s.beforeValue} → ${s.afterValue} ${s.unit})`,
       tone: s.improved ? "success" : "updating",
     };
   }
@@ -323,41 +321,57 @@ export class PlainEnglishTranslator {
 
   private refinements = new Map<string, AiRefinement>();
   private latestLabels: AiRefinement["nodeLabels"] = {};
-  private inflight = false;
+  private inflight: AbortController | null = null;
   private retryAt = 0;
 
   /** Only explicit SIDEVIEW_* variables are read; keys meant for other tools are never picked up. */
-  constructor() {
-    const env = process.env;
-    this.selected = normalizeProvider(env.SIDEVIEW_AI_PROVIDER);
-    if (isCloudProvider(this.selected)) this.lastCloudProvider = this.selected;
-    this.ollamaModel = env.SIDEVIEW_OLLAMA_MODEL?.trim() || null;
-    this.ollamaHost = trimSlashes(env.SIDEVIEW_OLLAMA_HOST || "http://127.0.0.1:11434");
-    this.apiBaseUrl = trimSlashes(env.SIDEVIEW_AI_BASE_URL || "https://api.openai.com/v1");
-    const key = env.SIDEVIEW_AI_API_KEY?.trim();
-    if (key) this.apiKeys.set(this.lastCloudProvider, key);
-    const model = env.SIDEVIEW_AI_MODEL?.trim();
-    if (model) this.apiModels.set(this.lastCloudProvider, model);
+  constructor(env: NodeJS.ProcessEnv = process.env) {
+    this.selected = normalizeProvider(env.SIDEVIEW_AI_PROVIDER) ?? "rules";
+    this.ollamaModel = null;
+    this.ollamaHost = "http://127.0.0.1:11434";
+    this.apiBaseUrl = "https://api.openai.com/v1";
+    if (this.selected === "ollama") {
+      this.ollamaModel = env.SIDEVIEW_OLLAMA_MODEL?.trim() || null;
+      if (env.SIDEVIEW_OLLAMA_HOST) this.ollamaHost = serviceUrl(env.SIDEVIEW_OLLAMA_HOST, true);
+    } else if (isCloudProvider(this.selected)) {
+      this.lastCloudProvider = this.selected;
+      if (this.selected === "openai" && env.SIDEVIEW_AI_BASE_URL) {
+        this.apiBaseUrl = serviceUrl(env.SIDEVIEW_AI_BASE_URL);
+      }
+      const key = env.SIDEVIEW_AI_API_KEY?.trim();
+      if (key) this.apiKeys.set(this.selected, key);
+      const model = env.SIDEVIEW_AI_MODEL?.trim();
+      if (model) this.apiModels.set(this.selected, model);
+    }
   }
 
   configure(update: TranslatorConfigUpdate): void {
     const provider = normalizeProvider(update.mode);
-    if (provider) this.selected = provider;
-
-    if (update.ollamaHost?.trim()) {
-      this.ollamaHost = trimSlashes(update.ollamaHost);
-    }
-    if (update.ollamaModel !== undefined) {
+    if (!provider) throw new Error("Unknown provider");
+    if (provider === "ollama") {
+      if (update.ollamaHost?.trim()) this.ollamaHost = serviceUrl(update.ollamaHost, true);
       this.ollamaModel = update.ollamaModel?.trim() || null;
-    }
-    if (isCloudProvider(provider)) {
-      this.lastCloudProvider = provider;
+    } else if (isCloudProvider(provider)) {
       if (provider === "openai" && update.apiBaseUrl?.trim()) {
-        this.apiBaseUrl = trimSlashes(update.apiBaseUrl);
+        const baseUrl = serviceUrl(update.apiBaseUrl);
+        // A stored credential is valid only for the endpoint where it was entered.
+        if (this.apiBaseUrl !== baseUrl) this.apiKeys.delete(provider);
+        this.apiBaseUrl = baseUrl;
       }
+      this.lastCloudProvider = provider;
       if (update.apiModel?.trim()) this.apiModels.set(provider, update.apiModel.trim());
       if (update.apiKey?.trim()) this.apiKeys.set(provider, update.apiKey.trim());
+    } else {
+      this.apiKeys.clear();
     }
+    this.selected = provider;
+    this.clearRefinements();
+  }
+
+  clearRefinements(): void {
+    this.inflight?.abort();
+    this.inflight = null;
+    this.refinements.clear();
     this.latestLabels = {};
     this.retryAt = 0;
   }
@@ -381,24 +395,21 @@ export class PlainEnglishTranslator {
 
   /** Falls back to the offline rules whenever the chosen provider is missing its key or model. */
   private getEffectiveMode(): TranslatorProvider {
-    const wanted =
-      this.selected ??
-      (this.apiKeys.size > 0 ? this.lastCloudProvider : this.ollamaModel ? "ollama" : "rules");
+    const wanted = this.selected;
     if (wanted === "ollama") return this.ollamaModel ? "ollama" : "rules";
     if (isCloudProvider(wanted)) return this.apiKeys.has(wanted) ? wanted : "rules";
     return "rules";
   }
 
   /**
-   * Identifies one drawing: same goal, same blocks, same connections, same active parts. The open view is
+   * Identifies one drawing by its blocks, connections and active parts. The open view is
    * left out on purpose, so switching between Blueprint, Live, Data and Speed never costs another AI call.
    */
-  private graphSignature(slice: SlicedGraph, agentContext: AgentContextState): string {
+  private graphSignature(slice: SlicedGraph): string {
     const provider = this.getEffectiveMode();
     return JSON.stringify([
       provider,
       this.getModelName(provider),
-      agentContext.prompt ?? "",
       slice.nodes.map((n) => [n.id, slice.activeNodeIds.has(n.id)]),
       slice.edges.map((e) => e.id),
     ]);
@@ -427,7 +438,7 @@ export class PlainEnglishTranslator {
     }
 
     const aiEnabled = this.getEffectiveMode() !== "rules";
-    const ai = aiEnabled ? this.readRefinement(this.graphSignature(params.slice, params.agentContext)) : null;
+    const ai = aiEnabled ? this.readRefinement(this.graphSignature(params.slice)) : null;
     // Block names stay valid while a newer drawing is being described; headline and caption do not
     const aiLabels = ai?.nodeLabels ?? (aiEnabled ? this.latestLabels : undefined);
     // Data and Speed captions state real table names and measured numbers, which the AI never sees
@@ -470,7 +481,7 @@ export class PlainEnglishTranslator {
     const { caption: fallbackCaption, tone } = buildDeterministicCaption(params, nodes);
 
     return {
-      headline: (!isIdle && ai?.headline?.trim().slice(0, 44)) || deriveHeadline(params),
+      headline: (!params.agentContext.prompt && !isIdle && ai?.headline?.trim().slice(0, 44)) || deriveHeadline(params),
       caption: aiCaption?.trim().slice(0, 96) || fallbackCaption,
       tone,
       nodes,
@@ -483,19 +494,17 @@ export class PlainEnglishTranslator {
    * creates fake nodes, never blocks UI updates, and uses 0 coding-agent tokens.
    */
   scheduleAiRefinement(
-    params: {
-      slice: SlicedGraph;
-      agentContext: AgentContextState;
-    },
+    params: { slice: SlicedGraph },
     onRefined: () => void
   ): void {
     if (this.getEffectiveMode() === "rules" || params.slice.nodes.length === 0) return;
     if (this.inflight || Date.now() < this.retryAt) return;
 
-    const signature = this.graphSignature(params.slice, params.agentContext);
+    const signature = this.graphSignature(params.slice);
     if (this.refinements.has(signature)) return;
 
-    this.inflight = true;
+    const request = new AbortController();
+    this.inflight = request;
     const validIds = new Set(params.slice.nodes.map((n) => n.id));
     const systemPrompt =
       "You explain software architecture to a non-technical builder in plain English. " +
@@ -503,7 +512,6 @@ export class PlainEnglishTranslator {
       "NEVER invent node IDs that were not provided.";
 
     const userPayload = JSON.stringify({
-      userGoal: params.agentContext.prompt ?? null,
       nodes: params.slice.nodes.map((n) => ({
         id: n.id,
         kind: n.kind,
@@ -519,7 +527,8 @@ export class PlainEnglishTranslator {
       .then((raw) => (raw ? this.parseAndValidate(raw, validIds) : null))
       .catch(() => null)
       .then((parsed) => {
-        this.inflight = false;
+        if (this.inflight !== request) return;
+        this.inflight = null;
         if (!parsed) {
           // Silent fallback to deterministic rules; a wrong key or offline model is not hammered on every save
           this.retryAt = Date.now() + RETRY_AFTER_FAILURE_MS;
@@ -607,8 +616,8 @@ export class PlainEnglishTranslator {
       const data = await this.postJson<{
         candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
       }>(
-        `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`,
-        {},
+        `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
+        { "x-goog-api-key": apiKey },
         {
           systemInstruction: { parts: [{ text: systemPrompt }] },
           contents: [{ role: "user", parts: [{ text: userPayload }] }],
@@ -645,13 +654,23 @@ export class PlainEnglishTranslator {
     body: unknown,
     timeoutMs = CLOUD_TIMEOUT_MS
   ): Promise<T | null> {
-    const res = await fetch(url, {
-      method: "POST",
-      signal: AbortSignal.timeout(timeoutMs),
-      headers: { "Content-Type": "application/json", ...headers },
-      body: JSON.stringify(body),
-    });
-    return res.ok ? ((await res.json()) as T) : null;
+    // Tie the timeout to this request only. Changing providers can start a
+    // different request before the old response has finished returning.
+    const request = this.inflight;
+    if (!request) return null;
+    const timer = setTimeout(() => request.abort(), timeoutMs);
+    try {
+      const res = await fetch(url, {
+        method: "POST",
+        redirect: "error",
+        signal: request.signal,
+        headers: { "Content-Type": "application/json", ...headers },
+        body: JSON.stringify(body),
+      });
+      return res.ok ? ((await res.json()) as T) : null;
+    } finally {
+      clearTimeout(timer);
+    }
   }
 }
 

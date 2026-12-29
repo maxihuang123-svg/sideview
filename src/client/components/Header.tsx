@@ -1,15 +1,15 @@
 import React, { useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { History, RotateCw, SkipForward, X } from "lucide-react";
+import { History, RotateCw, ShieldCheck, X } from "lucide-react";
 import type { StoryMoment, ViewMode, VisualState } from "../../shared/types";
 import { formatRelative } from "../utils/relativeTime";
 
 interface HeaderProps {
   state: VisualState;
   connected: boolean;
+  onOpenSettings: () => void;
   onSetGoal: (goal: string | null) => void;
   onJumpMode: (mode: ViewMode) => void;
-  onDemoNext?: () => void;
   milestonesOpen: boolean;
   onMilestonesOpenChange: (open: boolean) => void;
   replayMomentId: string | null;
@@ -19,9 +19,9 @@ interface HeaderProps {
 export const Header: React.FC<HeaderProps> = ({
   state,
   connected,
+  onOpenSettings,
   onSetGoal,
   onJumpMode,
-  onDemoNext,
   milestonesOpen,
   onMilestonesOpenChange,
   replayMomentId,
@@ -50,6 +50,15 @@ export const Header: React.FC<HeaderProps> = ({
 
   return (
     <header className="sv-header">
+      {!state.demoMode && (
+        <button type="button" className="privacy-status" data-enabled={state.agentContextEnabled}
+          onClick={onOpenSettings} title="Privacy and settings">
+          <ShieldCheck size={13} aria-hidden />
+          {state.activityOnly ? "Actions only" : state.agentContextEnabled ? "Sessions on" : "Sessions off"}
+          <span>·</span>
+          {state.translator.mode === "rules" ? "Offline rules" : state.translator.mode}
+        </button>
+      )}
       <div className="sv-header-row">
         <div className="sv-title-group">
           <span className="sv-pulse" data-tone={state.tone} />
@@ -58,7 +67,7 @@ export const Header: React.FC<HeaderProps> = ({
               <input
                 className="sv-goal-input"
                 autoFocus
-                placeholder="What is the agent building? (Enter)"
+                placeholder="What’s the goal? (Enter)"
                 value={draft}
                 onChange={(e) => setDraft(e.target.value)}
                 onBlur={() => {
@@ -71,32 +80,19 @@ export const Header: React.FC<HeaderProps> = ({
             <button
               type="button"
               className="sv-title-btn"
-              title={replaying ? state.headline : "Click to set what the agent is building"}
-              disabled={replaying}
+              title={replaying || state.demoMode ? state.headline : "Set a goal for this project"}
+              disabled={replaying || state.demoMode}
               onClick={() => {
-                setDraft(state.control.manualGoal ?? state.agentContext.prompt ?? "");
+                setDraft(state.control.manualGoal ?? "");
                 setEditingGoal(true);
               }}
             >
-              {state.headline}
+              {state.demoStep ? "SoundShop" : state.activityDemo ? state.projectName : state.headline}
             </button>
           )}
         </div>
 
         <div className="sv-header-actions">
-          {state.demoMode && onDemoNext && (
-            <button
-              type="button"
-              className="sv-icon-pill"
-              title="Advance demo to next agent step"
-              aria-label="Next demo step"
-              onClick={onDemoNext}
-            >
-              <SkipForward size={11} />
-              <span className="sv-pill-label">Next</span>
-            </button>
-          )}
-
           {state.moments.length > 0 && (
             <button
               type="button"

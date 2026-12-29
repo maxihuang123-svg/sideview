@@ -2,7 +2,8 @@ import fs from "node:fs";
 import path from "node:path";
 import type { BlueprintEdge, DataModelEntity, NodeKind, RetryHint } from "../../shared/types.js";
 import type { FileChangeEvent } from "../watcher.js";
-import { scanProjectFiles } from "../watcher.js";
+import { scanProjectFiles, shouldIgnoreRelativePath } from "../watcher.js";
+import { projectPath } from "../projectPaths.js";
 import {
   analyzeTypeScriptFile,
   type ExtractedEntity,
@@ -76,8 +77,8 @@ function parseTsconfigPathsAt(rootDir: string, relDir: string): { rules: PathAli
   const rules: PathAliasRule[] = [];
   const references: string[] = [];
   for (const cfgName of ["tsconfig.json", "jsconfig.json"]) {
-    const cfgPath = path.join(rootDir, relDir, cfgName);
-    if (!fs.existsSync(cfgPath)) continue;
+    const cfgPath = projectPath(rootDir, path.join(relDir, cfgName));
+    if (!cfgPath) continue;
     try {
       const parsed = JSON.parse(stripJsonComments(fs.readFileSync(cfgPath, "utf8"))) as {
         compilerOptions?: { baseUrl?: string; paths?: Record<string, string[]> };
@@ -113,12 +114,12 @@ function parseTsconfigPathsAt(rootDir: string, relDir: string): { rules: PathAli
 function expandWorkspaceGlobs(rootDir: string, patterns: string[]): string[] {
   const dirs = new Set<string>();
   for (const rawPattern of patterns) {
-    const pat = rawPattern.replace(/\\/g, "/").replace(/\/+$/, "");
+    const pat = rawPattern.replace(/\\/g, "/").replace(/\/+$/, "").replace(/^\.\//, "");
     if (!pat || pat.startsWith("!")) continue;
     if (pat.endsWith("/*")) {
       const parent = pat.slice(0, -2);
-      const absParent = path.join(rootDir, parent);
-      if (!fs.existsSync(absParent)) continue;
+      const absParent = parent ? projectPath(rootDir, parent) : rootDir;
+      if (!absParent) continue;
       try {
         for (const ent of fs.readdirSync(absParent, { withFileTypes: true })) {
           if (ent.isDirectory() && !ent.name.startsWith(".")) {
@@ -128,7 +129,7 @@ function expandWorkspaceGlobs(rootDir: string, patterns: string[]): string[] {
       } catch {
         // ignore
       }
-    } else if (fs.existsSync(path.join(rootDir, pat))) {
+    } else if (projectPath(rootDir, pat)) {
       dirs.add(pat);
     }
   }
@@ -148,7 +149,8 @@ function listFolders(dir: string): string[] {
 
 function readPackageManifest(dir: string): Record<string, unknown> | null {
   try {
-    return JSON.parse(fs.readFileSync(path.join(dir, "package.json"), "utf8")) as Record<string, unknown>;
+    const file = projectPath(dir, "package.json");
+    return file ? JSON.parse(fs.readFileSync(file, "utf8")) as Record<string, unknown> : null;
   } catch {
     return null; // missing or malformed
   }
@@ -160,7 +162,9 @@ function readWorkspacePatterns(dir: string): string[] {
   const patterns = Array.isArray(field) ? field : field?.packages;
   if (Array.isArray(patterns)) return patterns.filter((p) => typeof p === "string");
   try {
-    const yaml = fs.readFileSync(path.join(dir, "pnpm-workspace.yaml"), "utf8");
+    const file = projectPath(dir, "pnpm-workspace.yaml");
+    if (!file) return [];
+    const yaml = fs.readFileSync(file, "utf8");
     const list = yaml.match(/^packages:\s*\n((?:[ \t]*(?:-.*|#.*)?\n?)*)/m)?.[1] ?? "";
     return Array.from(list.matchAll(/^\s*-\s*["']?([^"'#\s]+)/gm), (m) => m[1]);
   } catch {
@@ -187,11 +191,11 @@ function resolvePackageEntry(rootDir: string, pkgDir: string, pkgJson: Record<st
   }
   if (typeof pkgJson.main === "string") {
     const candidate = path.posix.normalize(path.posix.join(pkgDir, pkgJson.main));
-    if (fs.existsSync(path.join(rootDir, candidate))) return candidate;
+    if (projectPath(rootDir, candidate)) return candidate;
   }
   for (const fallback of ["src/index.ts", "src/index.tsx", "src/index.js", "index.ts", "index.js"]) {
     const candidate = path.posix.join(pkgDir, fallback);
-    if (fs.existsSync(path.join(rootDir, candidate))) return candidate;
+    if (projectPath(rootDir, candidate)) return candidate;
   }
   return path.posix.join(pkgDir, "src/index.ts");
 }
@@ -226,12 +230,12 @@ function loadWorkspaceConfig(rootDir: string): WorkspaceConfig {
       packageEntries.set(pkgJson.name, resolvePackageEntry(rootDir, dir, pkgJson));
     }
   };
-  if (fs.existsSync(path.join(rootDir, "package.json"))) {
+  if (projectPath(rootDir, "package.json")) {
     for (const dir of expandWorkspaceGlobs(rootDir, readWorkspacePatterns(rootDir))) registerPackage(dir);
   } else {
     // Several projects side by side in one repository, each with its own package.json
     for (const project of listFolders(rootDir).filter((name) => !isNoiseFolder(name, true))) {
-      if (!fs.existsSync(path.join(rootDir, project, "package.json"))) continue;
+      if (!projectPath(rootDir, path.join(project, "package.json"))) continue;
       registerPackage(project);
       const patterns = readWorkspacePatterns(path.join(rootDir, project));
       for (const dir of expandWorkspaceGlobs(rootDir, patterns.map((p) => path.posix.join(project, p)))) {
@@ -259,8 +263,8 @@ function loadWorkspaceConfig(rootDir: string): WorkspaceConfig {
 
   // Read go.mod module name for cross-package Go resolution
   let goModuleName: string | null = null;
-  const goModPath = path.join(rootDir, "go.mod");
-  if (fs.existsSync(goModPath)) {
+  const goModPath = projectPath(rootDir, "go.mod");
+  if (goModPath) {
     try {
       const raw = fs.readFileSync(goModPath, "utf8");
       const m = raw.match(/^\s*module\s+([^\s]+)/m);
@@ -278,7 +282,7 @@ function isWorkspaceConfigFile(filePath: string): boolean {
 }
 
 function isAnalyzable(filePath: string): boolean {
-  if (isNoisePath(filePath)) return false;
+  if (shouldIgnoreRelativePath(filePath) || isNoisePath(filePath)) return false;
   const ext = path.extname(filePath).toLowerCase();
   if (JS_TS_EXTENSIONS.has(ext)) {
     const lower = filePath.toLowerCase();
@@ -456,11 +460,12 @@ export class RepoAnalyzer {
   }
 
   private analyzeOne(relPath: string, timestamp: number, trackChange: boolean): boolean {
-    const absPath = path.join(this.rootDir, relPath);
+    const absPath = projectPath(this.rootDir, relPath);
+    if (!absPath) return false;
     let source: string;
     try {
       const stat = fs.statSync(absPath);
-      if (stat.size > 512 * 1024) return false;
+      if (!stat.isFile() || stat.size > 512 * 1024) return false;
       source = fs.readFileSync(absPath, "utf8");
     } catch {
       return false;

@@ -47,6 +47,7 @@ async function startSideview(
     rootDir: repo.rootDir,
     port: 0,
     previewUrl: options.previewUrl,
+    enableTraces: true,
     enableAgentContext: false,
     decisionCooldownMs: 0,
   });
@@ -247,7 +248,7 @@ describe("Localhost-only API", () => {
 
   it.each(protectedCalls)("refuses %s %s from another website", async (method, pathname, body) => {
     const { server, engine } = await startSideview(tempRepo(SEARCH_APP));
-    for (const origin of ["https://evil.example", "http://localhost.evil.example", "null"]) {
+    for (const origin of ["https://evil.example", "http://localhost.evil.example", "http://localhost:5179", "http://127.0.0.1:8000", "null"]) {
       const res = await request(server, method, pathname, { Origin: origin, "Content-Type": "application/json" }, body);
       expect(res.status).toBe(403);
       expect(res.headers["access-control-allow-origin"]).toBeUndefined();
@@ -264,9 +265,9 @@ describe("Localhost-only API", () => {
     expect(engine.getState().control.manualGoal).toBeNull();
   });
 
-  it("allows Sideview's own dev server and requests without an Origin", async () => {
+  it("allows Sideview's own origin and native requests without an Origin", async () => {
     const { server } = await startSideview(tempRepo(SEARCH_APP));
-    const origin = "http://localhost:5179";
+    const origin = `http://127.0.0.1:${server.port}`;
     const json = { "Content-Type": "application/json" };
 
     const translator = await request(server, "POST", "/api/settings/translator", { Origin: origin, ...json }, '{"mode":"rules"}');
@@ -551,6 +552,19 @@ describe("Sign-in walls in the live preview", () => {
     });
   });
 
+  it("stops a chain of local redirects before the first request to another origin", async () => {
+    let calls = 0;
+    const target = await startApp((_req, res) => { calls++; res.end(); });
+    const app = await startApp((req, res) => {
+      res.writeHead(302, { Location: req.url === "/" ? "/second" : target });
+      res.end();
+    });
+    expect(await probePreviewUrl(app)).toMatchObject({
+      reachable: true, embeddable: false, blockReason: "The app redirects to a different origin",
+    });
+    expect(calls).toBe(0);
+  });
+
   it("does not confuse ordinary redirects with a login", async () => {
     const app = await startApp((req, res) => {
       if (req.url === "/authors") {
@@ -607,7 +621,7 @@ describe("sideview init", () => {
         {
           id: "sideview",
           name: "Sideview Companion",
-          command: "npx sideview . --port 4400",
+          command: "sideview . --port 4400 --strict-port",
           previewUrl: "http://localhost:4400",
           autoOpenPreview: true,
         },
@@ -633,8 +647,11 @@ describe("sideview init", () => {
     const repo = tempRepo();
     const result = await runInitCommand({ targetDir: repo.rootDir, port: 4310, dryRun: true });
     expect(result).toMatchObject({ action: "created", dryRun: true });
-    expect(log.mock.calls.flat().join("\n")).toContain("npx sideview . --port 4310");
+    expect(log.mock.calls.flat().join("\n")).toContain("sideview . --port 4310 --strict-port");
     expect(fs.existsSync(path.join(repo.rootDir, ".t3"))).toBe(false);
+    repo.write(".t3/t3.json", JSON.stringify({ scripts: [{ id: "other", command: "unrelated-private-action" }] }));
+    await runInitCommand({ targetDir: repo.rootDir, port: 4310, dryRun: true });
+    expect(log.mock.calls.flat().join("\n")).not.toContain("unrelated-private-action");
   });
 
   it("never overwrites a file it cannot read safely", async () => {

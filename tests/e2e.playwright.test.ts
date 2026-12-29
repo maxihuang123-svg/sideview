@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { chromium, type Browser, type Page } from "playwright-core";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { createActivityDemo } from "../src/server/activityDemo.js";
 import { createLiveDemoSession, type DemoSession } from "../src/server/demo.js";
 import { CompanionEngine } from "../src/server/engine.js";
 import { findLocalChromiumPath } from "../src/server/observers/visualSnapshot.js";
@@ -46,7 +47,9 @@ function ensureFreshClientBuild(): void {
   if (fs.existsSync(built) && fs.statSync(built).mtimeMs >= sourceTime) return;
   // Vitest sets NODE_ENV=test, which would leave a development build of React in dist
   const { NODE_ENV: _ignored, ...env } = process.env;
-  execFileSync("npm", ["run", "build:client"], { cwd: PROJECT_ROOT, env, stdio: "pipe" });
+  execFileSync(process.execPath, [path.join(PROJECT_ROOT, "node_modules/vite/bin/vite.js"), "build"], {
+    cwd: PROJECT_ROOT, env, stdio: "pipe",
+  });
 }
 
 /**
@@ -195,7 +198,7 @@ describe.skipIf(!executablePath)("Sideview in a real browser", () => {
     });
     cleanups.push(() => server.close());
 
-    demo.startLoop(engine, { autoAdvance: false });
+    await demo.startLoop(engine, { autoAdvance: false });
     await expect.poll(() => engine.getState().dataModel.entities.length).toBe(2);
     for (let stage = 1; stage < options.stage; stage++) await demo.advance();
 
@@ -216,10 +219,16 @@ describe.skipIf(!executablePath)("Sideview in a real browser", () => {
   }
 
   /** Opens an ordinary project the way someone does who starts Sideview on code they already have. */
-  async function openExistingProject(width: number) {
+  async function openExistingProject(width: number, withSession = false) {
     const repo = createRepo("e2e", existingProject());
     cleanups.push(async () => repo.cleanup());
-    const engine = new CompanionEngine({ rootDir: repo.rootDir, port: 0, enableAgentContext: false, decisionCooldownMs: 0 });
+    const engine = new CompanionEngine({
+      rootDir: repo.rootDir, port: 0, decisionCooldownMs: 0, enableAgentContext: withSession,
+      contextAdapters: [{
+        name: "codex",
+        read: () => ({ prompt: "Add synthetic flower filters", focusFiles: [], updatedAt: Date.now() }),
+      }],
+    });
     await engine.start();
     cleanups.push(() => engine.stop());
     const server = await startSideviewServer({ engine, port: 0 });
@@ -253,13 +262,95 @@ describe.skipIf(!executablePath)("Sideview in a real browser", () => {
 
   const badge = (page: Page) => page.locator(".sv-badge").getAttribute("title");
 
-  it("opens on the data model and switches between plain names and real types", async () => {
+  it.each([320, 1280])("follows a writing, planning and registration task across agents at %ipx", async (width) => {
+    const demo = createActivityDemo();
+    cleanups.push(() => demo.stop());
+    const engine = new CompanionEngine({ rootDir: demo.rootDir, port: 0, demoMode: true, decisionCooldownMs: 0 });
+    cleanups.push(() => engine.stop());
+    await engine.start();
+    await demo.startLoop(engine);
+    const server = await startSideviewServer({
+      engine, port: 0, onDemoTrigger: (action) => action === "restart" ? demo.restart() : demo.advance(),
+    });
+    cleanups.push(() => server.close());
+    const page = await openPage(server, { width, height: 800 });
+    const feed = page.getByRole("complementary", { name: "Activity overview" });
+    const next = feed.getByRole("button", { name: "Next update" });
+    const current = feed.locator(".work-current");
+    await feed.getByText("Simulated demo").waitFor();
+    await current.getByText("Updated “Visitor guide”").waitFor();
+    if (width === 320) await feed.getByRole("button", { name: /Earlier activity/ }).click();
+    await feed.getByText("Claude Code", { exact: true }).waitFor();
+    await feed.getByText("Codex", { exact: true }).waitFor();
+    if (width === 320) await feed.getByRole("button", { name: "Hide earlier activity" }).click();
+    await next.click();
+    await current.getByText("Updated “Room capacity”").waitFor();
+    expect(await current.textContent()).toContain("Visitor guide");
+    await next.click();
+    await page.locator(".where-to-look", { hasText: "Registration screen" }).waitFor();
+    await expectNothingCutOff(page, "Activity overview at " + width);
+    await next.click();
+    await current.getByText("A check needs attention").waitFor();
+    await next.click();
+    await current.getByText("The check finished cleanly").waitFor();
+    expect(await current.textContent()).toContain("earlier check reported a problem");
+    expect(await page.locator("body").innerText()).not.toMatch(/exec_command|npm test|tool_use|SoundShop/);
+    await feed.getByRole("button", { name: "Start again" }).click();
+    await current.getByText("Updated “Visitor guide”").waitFor();
+    expect(await feed.locator(".work-history li").count()).toBe(2);
+    expect(engine.getState()).toMatchObject({ agentContextEnabled: false, activityOnly: false, preview: { baseUrl: null } });
+  }, TEST_TIMEOUT);
+
+  it("describes tool requests without exposing prompts and removes them in all tabs on opt-out", async () => {
+    const repo = createRepo("activity-ui", { "notes.md": "Synthetic example" });
+    cleanups.push(async () => repo.cleanup());
+    const engine = new CompanionEngine({
+      rootDir: repo.rootDir, port: 0, enableAgentContext: true, activityOnly: true,
+      contextAdapters: [{ name: "codex", read: () => ({
+        prompt: "SYNTHETIC PRIVATE GOAL", focusFiles: [], updatedAt: Date.now(),
+        activity: [{ source: "codex", task: "research", result: "requested", timestamp: Date.now() }],
+      }) }, { name: "claude-code", read: () => ({
+        prompt: null, focusFiles: [], updatedAt: Date.now(),
+        activity: [{ source: "claude-code", task: "inspect", result: "requested", timestamp: Date.now() - 3_000 }],
+      }) }],
+    });
+    cleanups.push(() => engine.stop());
+    await engine.start();
+    const server = await startSideviewServer({ engine, port: 0 });
+    cleanups.push(() => server.close());
+    const page = await openPage(server, { width: 420, height: 820 });
+    const other = await openPage(server, { width: 1280, height: 820 });
+    await other.getByRole("heading", { name: "Looking up information" }).waitFor();
+    await page.getByText("Recent agent activity").waitFor();
+    expect(await page.locator(".work-brief").innerText()).toContain("Codex asked to look up information. Claude Code asked to read a file.");
+    expect(await page.locator("body").innerText()).not.toContain("SYNTHETIC PRIVATE GOAL");
+    await page.getByRole("button", { name: /Actions only/ }).click();
+    await page.getByRole("button", { name: "Turn off sessions and clear replay" }).click();
+    await other.getByText("Watching for changes").waitFor();
+    expect(await other.locator("body").innerText()).not.toContain("Looking up information");
+    const save = repo.write("library-opening-hours.docx", "synthetic");
+    await engine.handleFileBatch([save]);
+    await other.getByRole("heading", { name: "Added “Library opening hours”" }).or(
+      other.getByRole("heading", { name: "Updated “Library opening hours”" })).waitFor();
+    const text = await other.locator("body").innerText();
+    expect(text).not.toContain("synthetic");
+    expect(text).not.toContain("Waiting for a change");
+    expect(text).not.toContain("Claude Code");
+    expect(text).not.toContain("Codex");
+    expect(text).not.toContain("Recent agent activity");
+  }, TEST_TIMEOUT);
+
+  it("starts with a product example and reveals data fields and types on request", async () => {
     const { page } = await openSideview({ stage: 1 });
     await waitForView(page, "data");
+    await page.getByText("Studio Pro Headphones").waitFor();
+    expect(await page.locator(".demo-source").isVisible()).toBe(false);
+    await page.getByRole("button", { name: "See all fields" }).click();
+    await page.locator(".data-card-title").first().waitFor();
     expect(await page.locator(".data-card-title").allTextContents()).toEqual(["Category", "Product"]);
 
     const product = page.locator(".data-card", { has: page.getByText("Product", { exact: true }) }).last();
-    expect(await product.locator(".data-field-pill").allTextContents()).toContain("Price Cents");
+    expect(await product.locator(".data-field-pill").allTextContents()).toEqual(expect.arrayContaining(["Price Cents", "Category ID", "Category"]));
     expect(await page.locator(".data-field-type").count()).toBe(0);
 
     await page.getByRole("button", { name: "Plain names" }).click();
@@ -281,15 +372,77 @@ describe.skipIf(!executablePath)("Sideview in a real browser", () => {
     expect(await badge(page)).toBe("Auto-following");
   }, TEST_TIMEOUT);
 
+  it("runs a local search, adds suggestions and resets the demo at sidebar and desktop widths", async () => {
+    const { page, server, demo, engine } = await openSideview({ stage: 1, width: 320 });
+    const outside: string[] = [];
+    const trusted = new Set([server.url, demo.previewUrl]);
+    await page.route("**/*", (request) => {
+      const url = new URL(request.request().url());
+      if (trusted.has(url.origin)) return request.continue();
+      outside.push(url.origin);
+      return request.abort();
+    });
+    await page.reload();
+    await page.getByRole("button", { name: "Code", exact: true }).click();
+    await page.getByLabel("Simulated file excerpt").getByText("categoryId", { exact: false }).first().waitFor();
+    await page.getByRole("button", { name: "Hide", exact: true }).click();
+    await page.setViewportSize({ width: 1280, height: 800 });
+    for (const step of ["Check stock", "Connect search", "Try the shop"]) {
+      await page.getByRole("button", { name: "Next demo step: " + step }).click();
+    }
+    const shop = page.frameLocator(".preview-iframe");
+    await shop.getByText("3 results").waitFor();
+    await shop.getByLabel("Search audio gear").fill("studio");
+    await shop.getByText("1 result").waitFor();
+    expect(await shop.locator("article .name").allTextContents()).toEqual(["Studio Pro Headphones"]);
+    await page.getByRole("button", { name: "Next demo step: Add suggestions" }).click();
+    await page.getByText("Suggestions", { exact: true }).first().waitFor();
+    await page.getByRole("button", { name: "Live", exact: true }).click();
+    await shop.getByLabel("Search audio gear").fill("studio");
+    await expect.poll(() => shop.locator("#suggestions option").evaluateAll((nodes) =>
+      nodes.map((node) => (node as HTMLOptionElement).value))).toEqual(["Studio Pro Headphones"]);
+    await page.getByRole("button", { name: "Next demo step: Compare times" }).click();
+    await waitForView(page, "speed");
+    await page.getByRole("button", { name: "Run demo again" }).click();
+    await waitForView(page, "data");
+    expect(engine.getState().speed.latest).toBeNull();
+    expect(outside).toEqual([]);
+  }, TEST_TIMEOUT);
+
+  it("explains the change before offering its source in Auto", async () => {
+    const { page } = await openSideview({ stage: 3, width: 1280 });
+    const requested: string[] = [];
+    page.on("request", (req) => { if (req.url().includes("node-snippet")) requested.push(req.url()); });
+    await page.getByText("Search results", { exact: true }).click();
+    const peek = page.locator(".code-peek");
+    await peek.getByText("Return the matching items that are in stock.").waitFor();
+    expect(await peek.locator(".code-peek-links").textContent()).toContain("Check stock");
+    expect(await page.locator(".sv-stage").innerText()).not.toMatch(/\.ts\b|\/api\/|API|Logic/);
+    expect(requested).toEqual([]);
+    await peek.getByRole("button", { name: "View code" }).click();
+    await peek.locator("code").waitFor();
+    expect(await peek.locator("code").textContent()).toContain('/api/search');
+    expect(requested).toHaveLength(1);
+    await page.getByRole("button", { name: "Close code details" }).click();
+  }, TEST_TIMEOUT);
+
   it("draws parallel blocks with connectors that touch their cards, and shows real code on click", async () => {
     const { page } = await openSideview({ stage: 3 });
     await waitForView(page, "blueprint");
 
+    await page.getByRole("button", { name: "Blueprint", exact: true }).click();
+    await page.locator(".bp-card", { hasText: "Search API" }).waitFor();
     // Two tables side by side in one row is what makes the drawing two-dimensional
     const dataRow = page.locator(".bp-layer-row.two-col", { has: page.locator('[data-kind="db"]') });
     expect((await dataRow.locator(".bp-card-title").allTextContents()).sort()).toEqual(["Category Data", "Product Data"]);
-    const boxes = await Promise.all((await dataRow.locator(".bp-card").all()).map((card) => card.boundingBox()));
-    expect(Math.abs(boxes[0]!.y - boxes[1]!.y)).toBeLessThanOrEqual(1);
+    // Wait for the transition from the plain map to the full blueprint to settle.
+    const positions = () => dataRow.locator(".bp-card").evaluateAll((cards) =>
+      cards.map((card) => ({ x: card.getBoundingClientRect().x, y: card.getBoundingClientRect().y })));
+    await expect.poll(async () => {
+      const row = await positions();
+      return Math.abs(row[0].y - row[1].y);
+    }).toBeLessThanOrEqual(1);
+    const boxes = await positions();
     expect(Math.abs(boxes[0]!.x - boxes[1]!.x)).toBeGreaterThan(100);
 
     // Longer names get the full width, one below the other, so they can always be read completely
@@ -428,7 +581,7 @@ describe.skipIf(!executablePath)("Sideview in a real browser", () => {
     const { page } = await openSideview({ stage: 6 });
     await waitForView(page, "speed");
     expect(await page.locator(".speed-big").textContent()).toBe("34 ms");
-    expect(await page.locator(".speed-delta").textContent()).toBe("↓ 77% faster");
+    expect(await page.locator(".speed-delta").textContent()).toBe("↓ 77% lower");
 
     const trend = page.getByRole("img", { name: /Recent trend over 5 runs, from 148 to 34 ms/ });
     await trend.waitFor();
@@ -463,7 +616,7 @@ describe.skipIf(!executablePath)("Sideview in a real browser", () => {
     const older = bar.getByRole("button", { name: "Earlier moment" });
     for (let i = 0; i < 15 && (await older.isEnabled()); i++) await older.click();
     await waitForView(page, "data");
-    await page.getByText("Shaping Category & Product data structure").waitFor();
+    await page.getByText("Each product has a name, price, category and stock status.").waitFor();
     // Looking back is a private matter of this tab: the live view was never switched
     expect(engine.getState().activeMode).toBe("speed");
 
@@ -474,7 +627,7 @@ describe.skipIf(!executablePath)("Sideview in a real browser", () => {
     expect(await badge(page)).toBe("Auto-following");
   }, TEST_TIMEOUT);
 
-  it("answers keyboard shortcuts and offers all five translators", async () => {
+  it("answers keyboard shortcuts and keeps demo integrations off", async () => {
     const { page, engine } = await openSideview({ stage: 6 });
     await waitForView(page, "speed");
 
@@ -485,6 +638,34 @@ describe.skipIf(!executablePath)("Sideview in a real browser", () => {
     await expect.poll(() => badge(page)).toBe("Auto-following");
 
     await page.getByRole("button", { name: "Translator & sidebar settings" }).click();
+    await page.getByText(/Session access and external services are disabled/).waitFor();
+    expect(await page.getByLabel("API key").count()).toBe(0);
+    expect(await page.getByRole("button", { name: "Save translator" }).count()).toBe(0);
+  }, TEST_TIMEOUT);
+
+  it("explains opt-in session access and turns it off immediately across tabs", async () => {
+    const { page, engine, repo } = await openExistingProject(420, true);
+    const second = await browser.newPage({ viewport: { width: 420, height: 820 } });
+    cleanups.push(() => second.close());
+    await second.goto(page.url());
+    await second.getByRole("button", { name: /Sessions on/ }).waitFor();
+    await engine.handleFileBatch([repo.write("src/server/search.ts", "export function search() { return []; }")]);
+    await second.getByRole("button", { name: "Recent story milestones" }).click();
+    await second.locator(".moment-item").first().click();
+    await second.getByRole("region", { name: "Story replay" }).waitFor();
+    await page.getByRole("button", { name: /Sessions on/ }).click();
+    await page.getByRole("button", { name: "Turn off sessions and clear replay" }).click();
+    await page.getByText(/No session logs or prompts/).waitFor();
+    await second.getByRole("button", { name: /Sessions off/ }).waitFor();
+    await second.getByRole("region", { name: "Story replay" }).waitFor({ state: "detached" });
+    expect(engine.getState().moments).toEqual([]);
+    expect(engine.getState().agentContext.prompt).toBeNull();
+    expect(await second.locator(".sv-title-btn").textContent()).not.toContain("Flower Filters");
+  }, TEST_TIMEOUT);
+
+  it("offers all five translators in a real project and keeps typing out of shortcuts", async () => {
+    const { page, engine } = await openExistingProject(420);
+    await page.getByRole("button", { name: /Sessions off/ }).click();
     const sheet = page.getByRole("dialog", { name: "Sideview settings" });
     await sheet.waitFor();
     const tabs = sheet.getByRole("group", { name: "Translator" }).getByRole("button");
@@ -517,7 +698,7 @@ describe.skipIf(!executablePath)("Sideview in a real browser", () => {
     expect(await page.locator(".sv-caption").textContent()).toBe("Plans beds, seeds and watering for a small garden");
 
     const titles = page.locator(".bp-card-title");
-    expect(await titles.allTextContents()).toEqual(["Interface", "Server", "Planning", "Watering", "Database"]);
+    expect(await titles.allTextContents()).toEqual(["Screens", "Behind the scenes", "Planning", "Watering", "Saved information"]);
     expect(await page.locator(".bp-layer-row.two-col").count()).toBe(0);
     expect(await page.locator(".bp-chip").allTextContents()).toEqual(["3 files", "1 file", "3 files", "2 files", "1 file"]);
     await expect.poll(() => page.locator(".bp-edge").count()).toBe(5);
@@ -525,10 +706,11 @@ describe.skipIf(!executablePath)("Sideview in a real browser", () => {
     await expectNothingCutOff(page, `Overview at ${width}px`);
 
     // Every file of an area is one click away, starting with its main file
-    await page.locator(".bp-card", { hasText: "Interface" }).click();
+    await page.locator(".bp-card", { hasText: "Screens" }).click();
     const peek = page.locator(".code-peek");
+    await peek.getByRole("button", { name: "View code" }).click();
     await peek.locator("code").waitFor();
-    const files = peek.getByRole("list", { name: "Files in Interface" }).getByRole("button");
+    const files = peek.getByRole("list", { name: "Files in Screens" }).getByRole("button");
     expect(await files.count()).toBe(3);
     expect(await files.first().getAttribute("aria-pressed")).toBe("true");
     expect(await peek.locator(".code-peek-path").textContent()).toBe(await files.first().getAttribute("title"));
@@ -545,12 +727,12 @@ describe.skipIf(!executablePath)("Sideview in a real browser", () => {
     await scopes.getByRole("button", { name: "Active files" }).click();
     await page.locator(".bp-card-title", { hasText: "Bed Overview Screen" }).waitFor();
     expect(await scopes.getByRole("button", { name: "Active files" }).getAttribute("aria-pressed")).toBe("true");
-    await page.locator(".bp-card-title", { hasText: /^Interface$/ }).waitFor({ state: "detached" });
+    await page.locator(".bp-card-title", { hasText: /^Screens$/ }).waitFor({ state: "detached" });
     await expectNothingCutOff(page, `Active files at ${width}px`);
     expect(await page.evaluate(findShortenedNames)).toEqual([]);
 
     await page.getByRole("button", { name: "Auto", exact: true }).click();
-    await expect.poll(() => titles.allTextContents()).toEqual(["Interface", "Server", "Planning", "Watering", "Database"]);
+    await expect.poll(() => titles.allTextContents()).toEqual(["Screens", "Behind the scenes", "Planning", "Watering", "Saved information"]);
     expect(await badge(page)).toBe("Auto-following");
   }, TEST_TIMEOUT);
 
@@ -562,11 +744,28 @@ describe.skipIf(!executablePath)("Sideview in a real browser", () => {
       "src/server/planning/bedPlanner.ts",
       'import { listSeeds } from "../../database/seeds";\nexport function planBeds() { return listSeeds().slice(0, 4); }\n'
     );
-    await page.locator(".bp-card.building", { hasText: "Plan Beds Logic" }).waitFor();
+    await page.locator(".bp-card.building", { hasText: "Plan beds" }).waitFor();
     expect(
       await page.getByRole("group", { name: "Blueprint scope" }).getByRole("button", { name: "Active files" }).getAttribute("aria-pressed")
     ).toBe("true");
-    expect(await page.locator(".sv-caption").textContent()).toContain("Plan Beds Logic");
+    // The old caption finishes fading out after the graph has already updated.
+    await expect.poll(() => page.locator(".sv-caption").textContent()).toContain("Plan beds");
+  }, TEST_TIMEOUT);
+
+  it("suggests a screen to check after a behind-the-scenes change, without requesting code", async () => {
+    const { page, repo } = await openExistingProject(320);
+    const snippets: string[] = [];
+    page.on("request", (req) => { if (req.url().includes("/api/node-snippet")) snippets.push(req.url()); });
+    const check = page.getByRole("complementary", { name: "Where to look" });
+    expect(await check.count()).toBe(0);
+    repo.write("src/server/planning/bedPlanner.ts",
+      'import { listSeeds } from "../../database/seeds";\nexport function planBeds() { return listSeeds().slice(0, 3); }\n'
+    );
+    await check.waitFor({ timeout: 5000 });
+    expect(await check.textContent()).toContain("Bed overview screen");
+    expect(await check.textContent()).toContain("Plan beds");
+    await expectNothingCutOff(page, "Where to look at sidebar width");
+    expect(snippets).toEqual([]);
   }, TEST_TIMEOUT);
 
   it.each(WIDTHS)("fits every view and panel at %ipx without cutting anything off", async (width) => {
@@ -598,12 +797,19 @@ describe.skipIf(!executablePath)("Sideview in a real browser", () => {
     }
 
     await page.keyboard.press(",");
-    const sheet = page.getByRole("dialog", { name: "Sideview settings" });
+    const demoSettings = page.getByRole("dialog", { name: "Sideview settings" });
+    await demoSettings.waitFor();
+    await expectNothingCutOff(page, `Demo settings at ${width}px`);
+    await page.keyboard.press("Escape");
+
+    const real = await openExistingProject(width);
+    await real.page.keyboard.press(",");
+    const sheet = real.page.getByRole("dialog", { name: "Sideview settings" });
     for (const provider of ["Rules", "Ollama", "OpenAI", "Anthropic", "Gemini"]) {
       await sheet.getByRole("button", { name: provider, exact: true }).click();
-      await expectNothingCutOff(page, `${provider} settings at ${width}px`);
+      await expectNothingCutOff(real.page, `${provider} settings at ${width}px`);
     }
-    await page.keyboard.press("Escape");
+    await real.page.keyboard.press("Escape");
 
     await page.getByRole("button", { name: "Recent story milestones" }).click();
     await page.locator(".moment-item").first().waitFor();

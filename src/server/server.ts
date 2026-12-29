@@ -3,6 +3,7 @@ import http from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { gunzipSync } from "node:zlib";
+import { serviceUrl } from "./serviceUrl.js";
 import type { ControlCommand, TranslatorConfigUpdate } from "../shared/types.js";
 import type { CompanionEngine } from "./engine.js";
 
@@ -104,23 +105,25 @@ function extractHostname(hostHeader: string): string | null {
 
 function isAllowedHost(req: http.IncomingMessage, allowedExtra: Set<string>): boolean {
   const hostHeader = req.headers.host;
-  if (!hostHeader) return true;
+  if (!hostHeader || /[@\\/?#\s]/.test(hostHeader)) return false;
   const hostname = extractHostname(hostHeader);
   if (!hostname) return false;
   return LOCAL_HOSTNAMES.has(hostname) || allowedExtra.has(hostname);
 }
 
-/**
- * Sideview serves local source snippets and screenshots, so other websites open in the same browser
- * must not be able to read or mutate it (including via DNS rebinding). Requests without an Origin
- * header (curl, local OTLP SDKs, plain <img>) are not cross-site browser requests.
+/** An embedded app on a different local port is also a different origin.
+ * Allow native clients (CLI, OTLP) without browser fetch metadata.
  */
 function isForeignOrigin(req: http.IncomingMessage, allowedExtra: Set<string>): boolean {
   const origin = req.headers.origin;
+  const site = req.headers["sec-fetch-site"];
+  if (site === "cross-site" || site === "same-site") return true;
   if (!origin) return false;
   try {
-    const hostname = new URL(origin).hostname.toLowerCase();
-    return !LOCAL_HOSTNAMES.has(hostname) && !allowedExtra.has(hostname);
+    const url = new URL(origin);
+    const protocol = allowedExtra.has(url.hostname) ? url.protocol : "http:";
+    return !["https:", "http:"].includes(protocol) ||
+      origin !== new URL(`${protocol}//${req.headers.host}`).origin;
   } catch {
     return true;
   }
@@ -215,7 +218,8 @@ export async function listLocalOllamaModels(host: string): Promise<{ reachable: 
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 900);
   try {
-    const res = await fetch(`${host.replace(/\/+$/, "")}/api/tags`, {
+    const res = await fetch(`${serviceUrl(host, true)}/api/tags`, {
+      redirect: "error",
       signal: controller.signal,
     });
     if (!res.ok) return { reachable: false, models: [] };
@@ -249,12 +253,22 @@ export async function startSideviewServer(options: {
   onDemoTrigger?: (action: "next" | "restart") => Promise<void>;
 }): Promise<SideviewHttpServer> {
   const host = options.host ?? "127.0.0.1";
-  const allowedExtra = parseAllowedHosts(options.allowedHosts);
+  const allowedExtra = options.engine.demoMode ? new Set<string>() : parseAllowedHosts(options.allowedHosts);
   const clientDistDir = resolveClientDistDir();
   const sseClients = new Set<http.ServerResponse>();
 
   const server = http.createServer(async (req, res) => {
-    const reqUrl = new URL(req.url ?? "/", `http://${host}:${options.port}`);
+    res.setHeader("Referrer-Policy", "no-referrer");
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.setHeader("Cross-Origin-Resource-Policy", "same-origin");
+    res.setHeader("Content-Security-Policy", "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-src http: https:; frame-ancestors 'self'; form-action 'self'; object-src 'none'; base-uri 'none'");
+    let reqUrl: URL;
+    try {
+      reqUrl = new URL(req.url ?? "/", "http://localhost");
+    } catch {
+      sendJson(res, 400, { error: "Invalid request URL" });
+      return;
+    }
     const pathname = reqUrl.pathname;
 
     if (!isAllowedHost(req, allowedExtra)) {
@@ -264,6 +278,7 @@ export async function startSideviewServer(options: {
       return;
     }
 
+    if (pathname.startsWith("/api/")) res.setHeader("Cache-Control", "no-store");
     const origin = req.headers.origin;
     const foreignOrigin = isForeignOrigin(req, allowedExtra);
     if (origin && !foreignOrigin) {
@@ -280,7 +295,7 @@ export async function startSideviewServer(options: {
     }
 
     if ((pathname.startsWith("/api/") || pathname === "/v1/traces") && foreignOrigin) {
-      sendJson(res, 403, { error: "Sideview API is only accessible from localhost" });
+      sendJson(res, 403, { error: "Open the Sideview API from the same origin" });
       return;
     }
 
@@ -290,7 +305,6 @@ export async function startSideviewServer(options: {
         JSON.stringify({
           ok: true,
           projectName: options.engine.projectName,
-          projectRoot: options.engine.rootDir,
           demoMode: options.engine.demoMode,
         })
       );
@@ -319,6 +333,11 @@ export async function startSideviewServer(options: {
         "Cache-Control": "no-store",
       });
       res.end(JSON.stringify(snippet));
+      return;
+    }
+
+    if (options.engine.demoMode && ["/api/ollama-models", "/api/settings/translator", "/v1/traces"].includes(pathname)) {
+      sendJson(res, 403, { error: "External integrations are off in the simulated demo." });
       return;
     }
 
@@ -352,7 +371,8 @@ export async function startSideviewServer(options: {
     if (pathname === "/api/demo" && req.method === "POST" && options.onDemoTrigger) {
       try {
         const body = (await readJsonBody(req)) as { action?: "next" | "restart" };
-        await options.onDemoTrigger(body.action === "restart" ? "restart" : "next");
+        if (body.action !== "next" && body.action !== "restart") throw new Error("Unknown demo step");
+        await options.onDemoTrigger(body.action);
         res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
         res.end(JSON.stringify(options.engine.getState()));
       } catch {
@@ -365,7 +385,7 @@ export async function startSideviewServer(options: {
     if (pathname === "/api/events" && req.method === "GET") {
       res.writeHead(200, {
         "Content-Type": "text/event-stream; charset=utf-8",
-        "Cache-Control": "no-cache, no-transform",
+        "Cache-Control": "no-store, no-transform",
         Connection: "keep-alive",
       });
       res.write(`data: ${JSON.stringify(options.engine.getState())}\n\n`);
@@ -393,6 +413,11 @@ export async function startSideviewServer(options: {
     }
 
     if (pathname === "/v1/traces" && req.method === "POST") {
+      if (!options.engine.tracesEnabled) {
+        req.resume();
+        sendJson(res, 403, { error: "Start Sideview with --traces to accept OTLP data." });
+        return;
+      }
       await handleTraces(options.engine, req, res);
       return;
     }
@@ -447,7 +472,7 @@ export async function startSideviewServer(options: {
     const requestedRel = pathname === "/" ? "index.html" : pathname.replace(/^\/+/, "");
     const safePath = path.normalize(path.join(clientDistDir, requestedRel));
     const targetFile =
-      safePath.startsWith(clientDistDir) && fs.existsSync(safePath) && fs.statSync(safePath).isFile()
+      safePath.startsWith(clientDistDir + path.sep) && fs.existsSync(safePath) && fs.statSync(safePath).isFile()
         ? safePath
         : path.join(clientDistDir, "index.html");
 

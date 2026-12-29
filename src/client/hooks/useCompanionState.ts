@@ -22,6 +22,11 @@ export function useCompanionState() {
   const [state, setState] = useState<VisualState | null>(null);
   const [connected, setConnected] = useState(false);
 
+  // Controls and the initial HTTP request can finish after a newer stream event.
+  const acceptReply = useCallback((next: VisualState) => {
+    setState((prev) => (prev && prev.version > next.version ? prev : next));
+  }, []);
+
   useEffect(() => {
     let closed = false;
     let source: EventSource | null = null;
@@ -58,7 +63,7 @@ export function useCompanionState() {
     fetch("/api/state")
       .then((r) => (r.ok ? r.json() : null))
       .then((data: VisualState | null) => {
-        if (!closed && data) setState(data);
+        if (!closed && data) acceptReply(data);
       })
       .catch(() => {
         // SSE reconnect handles recovery
@@ -71,55 +76,32 @@ export function useCompanionState() {
       if (reconnectTimer !== null) window.clearTimeout(reconnectTimer);
       source?.close();
     };
-  }, []);
+  }, [acceptReply]);
 
-  const sendControl = useCallback(async (cmd: ControlCommand) => {
+  const postState = useCallback(async (url: string, payload: unknown) => {
     try {
-      const res = await fetch("/api/control", {
+      const res = await fetch(url, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(cmd),
+        body: JSON.stringify(payload),
       });
-      if (res.ok) {
-        const next = (await res.json()) as VisualState;
-        setState(next);
-      }
+      if (!res.ok) return null;
+      const next = (await res.json()) as VisualState;
+      acceptReply(next);
+      return next;
     } catch {
-      // ignore transient offline error
+      return null;
     }
-  }, []);
+  }, [acceptReply]);
 
-  const updateTranslator = useCallback(async (config: TranslatorConfigUpdate) => {
-    try {
-      const res = await fetch("/api/settings/translator", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(config),
-      });
-      if (res.ok) {
-        const next = (await res.json()) as VisualState;
-        setState(next);
-      }
-    } catch {
-      // ignore
-    }
-  }, []);
+  const sendControl = useCallback(async (cmd: ControlCommand) =>
+    Boolean(await postState("/api/control", cmd)), [postState]);
 
-  const triggerDemo = useCallback(async (action: "next" | "restart") => {
-    try {
-      const res = await fetch("/api/demo", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action }),
-      });
-      if (res.ok) {
-        const next = (await res.json()) as VisualState;
-        setState(next);
-      }
-    } catch {
-      // ignore
-    }
-  }, []);
+  const updateTranslator = useCallback(async (config: TranslatorConfigUpdate) =>
+    (await postState("/api/settings/translator", config))?.translator.mode === config.mode, [postState]);
+
+  const triggerDemo = useCallback(async (action: "next" | "restart") =>
+    Boolean(await postState("/api/demo", { action })), [postState]);
 
   const captureSnapshot = useCallback(async (): Promise<SnapshotResult> => {
     try {

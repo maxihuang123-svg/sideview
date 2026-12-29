@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
-import { Check, Copy, Cpu, Sparkles, X } from "lucide-react";
+import { Check, Copy, Cpu, ShieldCheck, X } from "lucide-react";
 import type {
+  AgentContextState,
   PreviewState,
   TranslatorConfigUpdate,
   TranslatorProvider,
@@ -8,11 +9,19 @@ import type {
 } from "../../shared/types";
 
 interface SettingsSheetProps {
+  demo: boolean;
+  contextEnabled: boolean;
+  activityOnly: boolean;
+  contextSource: AgentContextState["source"];
+  onDisableContext: () => Promise<boolean>;
+  cacheEnabled: boolean;
+  gitEnabled: boolean;
+  tracesEnabled: boolean;
   translator: TranslatorStatus;
   preview: PreviewState;
   onClose: () => void;
-  onSaveTranslator: (config: TranslatorConfigUpdate) => Promise<void>;
-  onSetPreviewUrl: (url: string | null) => Promise<void>;
+  onSaveTranslator: (config: TranslatorConfigUpdate) => Promise<boolean>;
+  onSetPreviewUrl: (url: string | null) => Promise<boolean>;
 }
 
 const T3_ACTION_SNIPPET = JSON.stringify(
@@ -21,7 +30,7 @@ const T3_ACTION_SNIPPET = JSON.stringify(
       {
         id: "sideview",
         name: "Sideview Companion",
-        command: "npx sideview . --port 4310",
+        command: "sideview . --port 4310 --strict-port",
         previewUrl: "http://localhost:4310",
         autoOpenPreview: true,
       },
@@ -56,6 +65,14 @@ function isCloudProvider(mode: TranslatorProvider): mode is CloudProvider {
 }
 
 export const SettingsSheet: React.FC<SettingsSheetProps> = ({
+  demo,
+  contextEnabled,
+  activityOnly,
+  contextSource,
+  onDisableContext,
+  cacheEnabled,
+  gitEnabled,
+  tracesEnabled,
   translator,
   preview,
   onClose,
@@ -81,10 +98,13 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
 
   const [previewInput, setPreviewInput] = useState(preview.baseUrl ?? "");
   const [savedNotice, setSavedNotice] = useState(false);
+  const [error, setError] = useState("");
+  const [previewError, setPreviewError] = useState("");
+  const [contextError, setContextError] = useState(false);
   const [copiedT3, setCopiedT3] = useState(false);
 
   useEffect(() => {
-    if (mode !== "ollama") return;
+    if (demo || mode !== "ollama") return;
     let cancelled = false;
     fetch(`/api/ollama-models?host=${encodeURIComponent(ollamaHost)}`)
       .then((r) => (r.ok ? r.json() : { reachable: false, models: [] }))
@@ -102,12 +122,14 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [mode, ollamaHost]);
+  }, [mode, ollamaHost, demo]);
 
   const handleSaveTranslator = async (e: React.FormEvent) => {
     e.preventDefault();
+    setError("");
+    let applied: boolean;
     if (isCloudProvider(mode)) {
-      await onSaveTranslator({
+      applied = await onSaveTranslator({
         mode,
         apiModel: models[mode].trim() || DEFAULT_MODELS[mode],
         apiKey: apiKeys[mode]?.trim() || undefined,
@@ -116,7 +138,12 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
       });
       setApiKeys((keys) => ({ ...keys, [mode]: "" }));
     } else {
-      await onSaveTranslator({ mode, ollamaHost, ollamaModel: ollamaModel || null });
+      applied = await onSaveTranslator({ mode, ollamaHost, ollamaModel: ollamaModel || null });
+      if (mode === "rules") setApiKeys({});
+    }
+    if (!applied) {
+      setError("Could not activate this translator. Check the address and required fields.");
+      return;
     }
     setSavedNotice(true);
     window.setTimeout(() => setSavedNotice(false), 1800);
@@ -124,9 +151,8 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
 
   const handleSavePreview = async (e: React.FormEvent) => {
     e.preventDefault();
-    await onSetPreviewUrl(previewInput.trim() || null);
-    setSavedNotice(true);
-    window.setTimeout(() => setSavedNotice(false), 1800);
+    const saved = await onSetPreviewUrl(previewInput.trim() || null);
+    setPreviewError(saved ? "" : "Use a local URL or HTTPS without credentials or a query.");
   };
 
   const copyT3Config = async () => {
@@ -149,16 +175,55 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
       >
         <div className="settings-head">
           <div style={{ display: "flex", alignItems: "center", gap: 7 }}>
-            <Sparkles size={14} style={{ color: "#93c5fd" }} />
-            <span className="settings-title">Sideview Settings</span>
+            <ShieldCheck size={16} style={{ color: "#93c5fd" }} />
+            <span className="settings-title">Privacy & settings</span>
           </div>
           <button type="button" className="code-peek-close" onClick={onClose} aria-label="Close settings">
             <X size={15} />
           </button>
         </div>
 
+        <section className="settings-section" aria-label="Session access">
+          <div className="privacy-row">
+            <strong>Agent sessions</strong>
+            <span role="status" data-enabled={contextEnabled}>{activityOnly ? "Actions only" : contextEnabled ? "On" : "Off"}</span>
+          </div>
+          {demo ? (
+            <p className="settings-hint">Simulated demo. This example runs on this computer using temporary files,
+              sample data and offline rules. Session access and external services are disabled.</p>
+          ) : contextEnabled ? (
+            <>
+              {activityOnly ? (
+                <p className="settings-hint">Sideview reads recent local Codex and Claude Code logs to summarize tool actions.
+                  Prompts, commands, results text and session file paths are hidden.</p>
+              ) : (
+                <p className="settings-hint">Sideview can read recent Claude Code, Codex, OpenCode and Cursor files
+                  and Git goals. Actions, prompts and file hints may appear here. Current source: {contextSource}.</p>
+              )}
+              <button type="button" className="settings-secondary-btn full"
+                onClick={async () => setContextError(!await onDisableContext())}>
+                Turn off sessions and clear replay
+              </button>
+              {contextError && <p role="alert" className="settings-error">Could not stop access. Retry or stop Sideview in your terminal.</p>}
+            </>
+          ) : (
+            <p className="settings-hint">No session logs or prompts are read. You can type a goal in the title.
+              To summarize tool actions from local Codex and Claude Code logs, restart with <code>--agent-activity</code>.
+              Use <code>--agent-context</code> for actions, prompt text and file hints.</p>
+          )}
+          <p className="settings-hint">
+            {cacheEnabled
+              ? demo ? "Snapshots stay in the temporary project." : "Benchmarks and requested screenshots use .sideview-cache. Start with --no-cache to skip it."
+              : "Disk cache and screenshots are off."}
+            {!demo && (gitEnabled ? " Git status is on." : " Git status is off.")}
+            {!demo && (tracesEnabled ? " Trace collection is on." : " Trace collection is off.")}
+            {!demo && (gitEnabled || tracesEnabled) && " To turn these off, restart without --git or --traces."}
+          </p>
+        </section>
+
+        {!demo && <>
         <form className="settings-section" onSubmit={handleSaveTranslator}>
-          <div className="settings-label">Plain-English translator (0 agent tokens)</div>
+          <div className="privacy-row"><strong>Translator</strong><span>Using {translator.mode}</span></div>
           <div className="settings-tabs" role="group" aria-label="Translator">
             {PROVIDER_TABS.map((tab) => (
               <button
@@ -169,6 +234,7 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
                 onClick={() => {
                   setMode(tab.mode);
                   setSavedNotice(false);
+                  setError("");
                 }}
               >
                 {tab.label}
@@ -178,8 +244,13 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
 
           {mode === "rules" && (
             <p className="settings-hint">
-              Instant, offline, zero setup. Translates screens, APIs, logic, and tables automatically using code rules.
+              Offline. Saving Rules stops model requests and clears stored API keys for this run.
             </p>
+          )}
+
+          {mode !== "rules" && (
+            <p className="settings-hint">The selected service receives block names, paths, connections and activity.
+              Source snippets, goals and prompt text stay local.</p>
           )}
 
           {mode === "ollama" && (
@@ -263,6 +334,7 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
             </div>
           )}
 
+          {error && <p role="alert" className="settings-error">{error}</p>}
           <button type="submit" className="settings-save-btn">
             {savedNotice ? (
               <>
@@ -277,20 +349,33 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
         </form>
 
         <form className="settings-section" onSubmit={handleSavePreview}>
-          <div className="settings-label">Live app URL (optional override)</div>
+          <div className="privacy-row"><strong>Live preview</strong>
+            <span>{preview.autoDetect ? "Discovery on" : preview.baseUrl ? "URL set" : "Off"}</span>
+          </div>
+          <p className="settings-hint">The browser loads the app and its resources. Only connect an app you trust.</p>
           <div style={{ display: "flex", gap: 6 }}>
             <input
               className="settings-input"
               aria-label="Live app URL"
               value={previewInput}
               onChange={(e) => setPreviewInput(e.target.value)}
-              placeholder="Auto-detect (e.g. http://localhost:5173)"
+              placeholder="http://localhost:5173"
             />
             <button type="submit" className="settings-secondary-btn">
               Set
             </button>
           </div>
+          {previewError && <p role="alert" className="settings-error">{previewError}</p>}
+          {(preview.autoDetect || preview.baseUrl) && (
+            <button type="button" className="settings-secondary-btn full" onClick={async () => {
+              if (await onSetPreviewUrl(null)) {
+                setPreviewInput("");
+                setPreviewError("");
+              } else setPreviewError("Could not disconnect. Please retry.");
+            }}>Disconnect preview</button>
+          )}
         </form>
+        </>}
 
         <div className="settings-section">
           <div className="settings-label">T3 Code one-click sidebar action</div>

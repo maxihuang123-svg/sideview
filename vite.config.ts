@@ -15,7 +15,8 @@ export default defineConfig({
     proxy: {
       "/api": {
         target: "http://127.0.0.1:4310",
-        changeOrigin: true,
+        // Keep the browser's original Host so Sideview can verify exact same-origin requests.
+        changeOrigin: false,
       },
     },
   },

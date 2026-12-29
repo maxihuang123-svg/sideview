@@ -11,7 +11,8 @@
     "forceConsistentCasingInFileNames": true,
     "resolveJsonModule": true,
     "declaration": false,
-    "sourceMap": true
+    "sourceMap": false,
+    "newLine": "lf"
   },
   "include": ["src/shared/**/*.ts", "src/server/**/*.ts"],
   "exclude": ["node_modules", "dist", "src/client"]

@@ -2,7 +2,8 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import type { BenchmarkRunSummary, SpeedState } from "../../shared/types.js";
-import { CACHE_DIR_NAME, ensureCacheDir } from "./cacheDir.js";
+import { internalPath, isSideviewBenchmark, projectPath } from "../projectPaths.js";
+import { CACHE_DIR_NAME, ensureCacheDir, writeCacheFile } from "./cacheDir.js";
 
 interface RawMetric {
   id: string;
@@ -270,18 +271,19 @@ export class BenchmarkCollector {
   private latest: BenchmarkRunSummary | null = null;
   private historyCount = 0;
 
-  constructor(rootDir: string) {
+  constructor(rootDir: string, private readonly persist = true) {
     this.rootDir = path.resolve(rootDir);
-    this.loadHistory();
+    if (persist) this.loadHistory();
   }
 
   ingestFile(relativePath: string, timestamp = Date.now()): BenchmarkRunSummary | null {
     if (!isBenchmarkArtifactPath(relativePath)) return null;
-    const absPath = path.join(this.rootDir, relativePath);
+    const absPath = projectPath(this.rootDir, relativePath, { internal: isSideviewBenchmark(relativePath) });
 
     let metrics: RawMetric[] | null = null;
     let runKey = "";
     try {
+      if (!absPath || !fs.statSync(absPath).isFile()) throw new Error("Missing benchmark");
       const raw = fs.readFileSync(absPath, "utf8");
       metrics = parseBenchmarkJson(JSON.parse(raw));
       const digest = createHash("sha1").update(raw).digest("hex").slice(0, 16);
@@ -419,7 +421,7 @@ export class BenchmarkCollector {
 
   private loadHistory(): void {
     try {
-      const file = path.join(this.rootDir, CACHE_DIR_NAME, HISTORY_FILE_NAME);
+      const file = internalPath(this.rootDir, path.join(CACHE_DIR_NAME, HISTORY_FILE_NAME));
       const stored = asRecord(asRecord(JSON.parse(fs.readFileSync(file, "utf8")))?.metrics);
       for (const [id, raw] of Object.entries(stored ?? {}).slice(-MAX_TRACKED_METRICS)) {
         const entry = asRecord(raw);
@@ -438,11 +440,11 @@ export class BenchmarkCollector {
   }
 
   private saveHistory(): void {
+    if (!this.persist) return;
     try {
-      const file = path.join(ensureCacheDir(this.rootDir), HISTORY_FILE_NAME);
+      const dir = ensureCacheDir(this.rootDir);
       const payload = JSON.stringify({ version: 1, metrics: Object.fromEntries(this.history) }, null, 2);
-      fs.writeFileSync(`${file}.tmp`, payload, "utf8");
-      fs.renameSync(`${file}.tmp`, file);
+      writeCacheFile(dir, HISTORY_FILE_NAME, payload);
     } catch {
       // Read-only project folder: history simply stays in memory for this session
     }

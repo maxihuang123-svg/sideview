@@ -6,9 +6,10 @@ import { TrendSparkline } from "./TrendSparkline";
 
 interface SpeedViewProps {
   speed: SpeedState;
+  simulated?: boolean;
 }
 
-export const SpeedView: React.FC<SpeedViewProps> = ({ speed }) => {
+export const SpeedView: React.FC<SpeedViewProps> = ({ speed, simulated = false }) => {
   const run = speed.latest;
 
   if (!run) {
@@ -19,7 +20,8 @@ export const SpeedView: React.FC<SpeedViewProps> = ({ speed }) => {
         </div>
         <div className="empty-title">No speed comparison yet</div>
         <div className="empty-sub">
-          Sideview only displays real measurements. Run a benchmark before and after an optimization and it will appear here automatically.
+          {simulated ? "Select Compare speed on the last step to see five simulated timings."
+            : "Save two benchmark results in the project to compare them here."}
         </div>
       </div>
     );
@@ -34,9 +36,8 @@ export const SpeedView: React.FC<SpeedViewProps> = ({ speed }) => {
 
   const deltaLabel = run.noisy
     ? "Too noisy to confirm"
-    : run.improved
-      ? `${run.lowerIsBetter ? "↓" : "↑"} ${Math.abs(run.deltaPercent)}% faster`
-      : `${run.lowerIsBetter ? "↑" : "↓"} ${Math.abs(run.deltaPercent)}% slower`;
+    : run.deltaPercent === 0 ? "Unchanged"
+    : `${run.afterValue < run.beforeValue ? "↓" : "↑"} ${Math.abs(run.deltaPercent)}% ${run.afterValue < run.beforeValue ? "lower" : "higher"}`;
 
   const trend = (run.trend ?? []).filter(Number.isFinite);
 
@@ -108,8 +109,8 @@ export const SpeedView: React.FC<SpeedViewProps> = ({ speed }) => {
             flexShrink: 0,
           }}
         >
-          {run.noisy ? <AlertTriangle size={12} /> : <Check size={12} />}
-          {run.noisy ? "High variance" : "Verified"}
+          {simulated ? <Gauge size={13} /> : run.noisy ? <AlertTriangle size={12} /> : <Check size={12} />}
+          {simulated ? "Simulated" : run.noisy ? "High variance" : "Verified"}
         </span>
       </div>
     </div>

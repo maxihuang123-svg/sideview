@@ -9,6 +9,7 @@ import type {
   ControlState,
   DataModelState,
   DiffStatus,
+  DemoStep,
   MomentSnapshot,
   NodeSnippetResponse,
   StoryMoment,
@@ -18,10 +19,12 @@ import type {
 import { RepoAnalyzer, type RepoGraphSnapshot } from "./analyzer/index.js";
 import { buildProjectOverview, selectOverviewSlice, type ProjectOverview } from "./analyzer/overview.js";
 import { RECENT_EDIT_MS, selectActiveFeatureSlice } from "./analyzer/slicer.js";
+import { ProjectActivityLog } from "./brain/activities.js";
 import { DecisionEngine } from "./brain/decisionEngine.js";
 import { PlainEnglishTranslator } from "./brain/plainEnglish.js";
 import { VisualizationRegistry } from "./brain/plugins.js";
-import { AgentContextObserver } from "./observers/agentContext.js";
+import { isSideviewBenchmark, projectPath } from "./projectPaths.js";
+import { AgentContextObserver, type ContextAdapter } from "./observers/agentContext.js";
 import { BenchmarkCollector, isBenchmarkArtifactPath } from "./observers/benchmarkCollector.js";
 import { DevServerObserver } from "./observers/devServerDetector.js";
 import { GitObserver } from "./observers/gitObserver.js";
@@ -36,13 +39,19 @@ import {
   type SnapshotCaptureResult,
   type SnapshotSlot,
 } from "./observers/visualSnapshot.js";
-import { RepoWatcher, scanProjectFiles, type FileChangeEvent } from "./watcher.js";
+import { RepoWatcher, scanProjectFiles, shouldIgnoreRelativePath, type FileChangeEvent } from "./watcher.js";
 
 export interface CompanionEngineOptions {
   rootDir: string;
   port: number;
   previewUrl?: string | null;
   enableAgentContext?: boolean;
+  activityOnly?: boolean;
+  contextAdapters?: ContextAdapter[];
+  enableGit?: boolean;
+  enableTraces?: boolean;
+  autoPreview?: boolean;
+  cache?: boolean;
   debounceMs?: number;
   decisionCooldownMs?: number;
   demoMode?: boolean;
@@ -87,14 +96,18 @@ function captureDiffBaseline(snapshot: RepoGraphSnapshot): DiffBaseline {
 export class CompanionEngine {
   readonly rootDir: string;
   readonly demoMode: boolean;
+  private readonly cacheEnabled: boolean;
+  private readonly gitEnabled: boolean;
+  readonly tracesEnabled: boolean;
 
-  private readonly analyzer: RepoAnalyzer;
+  private analyzer: RepoAnalyzer;
+  private demoStep?: DemoStep;
   private readonly watcher: RepoWatcher;
   private readonly devServer: DevServerObserver;
   private readonly agentContext: AgentContextObserver;
   private readonly gitObserver: GitObserver;
-  private readonly benchmarks: BenchmarkCollector;
-  private readonly decision: DecisionEngine;
+  private benchmarks: BenchmarkCollector;
+  private decision: DecisionEngine;
   private readonly translator: PlainEnglishTranslator;
   private readonly registry: VisualizationRegistry;
   private readonly otlp: OtlpTraceObserver;
@@ -112,6 +125,8 @@ export class CompanionEngine {
   private overviewCache: { snapshot: RepoGraphSnapshot; project: ProjectMetadata; overview: ProjectOverview } | null =
     null;
   private calmTimer: NodeJS.Timeout | null = null;
+  private readonly projectActivity = new ProjectActivityLog();
+  private activityDemo: VisualState["activityDemo"];
   private recentBatchFiles: string[] = [];
   private moments: StoryMoment[] = [];
   private diffBaseline: DiffBaseline;
@@ -131,23 +146,29 @@ export class CompanionEngine {
     this.rootDir = path.resolve(options.rootDir);
     this.project = readProjectMetadata(this.rootDir);
     this.demoMode = Boolean(options.demoMode);
+    this.cacheEnabled = options.cache !== false;
+    this.gitEnabled = !this.demoMode && options.enableGit === true;
+    this.tracesEnabled = !this.demoMode && options.enableTraces === true;
 
     this.analyzer = new RepoAnalyzer(this.rootDir);
     this.devServer = new DevServerObserver({
       rootDir: this.rootDir,
       selfPort: options.port,
       manualPreviewUrl: options.previewUrl,
+      autoDetect: !this.demoMode && options.autoPreview === true,
     });
     this.agentContext = new AgentContextObserver({
       rootDir: this.rootDir,
-      enabled: options.enableAgentContext ?? true,
+      enabled: !this.demoMode && options.enableAgentContext === true,
+      activityOnly: options.activityOnly,
+      adapters: options.contextAdapters,
     });
-    this.gitObserver = new GitObserver(this.rootDir);
-    this.benchmarks = new BenchmarkCollector(this.rootDir);
+    this.gitObserver = new GitObserver(this.rootDir, this.gitEnabled);
+    this.benchmarks = new BenchmarkCollector(this.rootDir, this.cacheEnabled && !this.demoMode);
     this.decision = new DecisionEngine({
       cooldownMs: options.decisionCooldownMs ?? 3500,
     });
-    this.translator = new PlainEnglishTranslator();
+    this.translator = new PlainEnglishTranslator(this.demoMode ? {} : process.env);
     this.registry = new VisualizationRegistry();
     this.otlp = new OtlpTraceObserver();
     this.snapshotter = new VisualSnapshotter(this.rootDir);
@@ -168,6 +189,7 @@ export class CompanionEngine {
     this.diffBaseline = captureDiffBaseline(this.snapshot);
 
     for (const rel of scanProjectFiles(this.rootDir)) {
+      this.fileStamps.set(rel, "scanned");
       if (isBenchmarkArtifactPath(rel)) {
         // Dated by the file itself, so a run from last week is not announced as fresh at startup
         this.benchmarks.ingestFile(rel, this.readModifiedAt(rel));
@@ -189,7 +211,8 @@ export class CompanionEngine {
     this.agentContext.read(true);
     this.recomputeAndBroadcast();
 
-    await this.watcher.start();
+    // Demo stages submit their own exact batches. Watcher echoes can reorder quick steps.
+    if (!this.demoMode) await this.watcher.start();
 
     this.pollTimer = setInterval(() => {
       if (this.activeClientCount <= 0) return;
@@ -210,6 +233,7 @@ export class CompanionEngine {
     this.calmTimer = null;
     this.traceBroadcastTimer = null;
     this.trafficFadeTimer = null;
+    this.translator.clearRefinements();
     await this.watcher.stop();
   }
 
@@ -233,6 +257,7 @@ export class CompanionEngine {
 
   /** Accepts OpenTelemetry traces the user's running app already produces. */
   ingestOtlpTraces(payload: unknown): { acceptedSpans: number } {
+    if (!this.tracesEnabled) return { acceptedSpans: 0 };
     const result = this.otlp.ingestOtlpJson(payload);
     if (result.acceptedSpans === 0) return result;
 
@@ -273,6 +298,7 @@ export class CompanionEngine {
 
   /** Takes a before/after screenshot of the running app. Only ever called on explicit user request. */
   async capturePreviewSnapshot(): Promise<SnapshotCaptureResult> {
+    if (!this.cacheEnabled) return { ok: false, available: false, reason: "Cache disabled with --no-cache" };
     const preview = this.devServer.getState();
     if (preview.authBlocked) {
       return {
@@ -287,7 +313,7 @@ export class CompanionEngine {
   }
 
   getSnapshotFilePath(slot: SnapshotSlot): string | null {
-    return this.snapshotter.getSnapshotPath(slot);
+    return this.cacheEnabled ? this.snapshotter.getSnapshotPath(slot) : null;
   }
 
   subscribe(listener: StateListener): () => void {
@@ -300,6 +326,7 @@ export class CompanionEngine {
   }
 
   updateTranslatorConfig(update: TranslatorConfigUpdate): VisualState {
+    if (this.demoMode) throw new Error("The demo always uses offline rules.");
     this.translator.configure(update);
     this.recomputeAndBroadcast();
     return this.currentState;
@@ -310,11 +337,9 @@ export class CompanionEngine {
    */
   readNodeSnippet(relativePath: string): NodeSnippetResponse | null {
     if (!relativePath || typeof relativePath !== "string") return null;
-    const resolved = path.resolve(this.rootDir, relativePath);
-    if (!resolved.startsWith(this.rootDir + path.sep) && resolved !== this.rootDir) {
-      return null;
-    }
-    if (!fs.existsSync(resolved)) return null;
+    if (shouldIgnoreRelativePath(relativePath) || !isDrawnFile(this.snapshot, relativePath)) return null;
+    const resolved = projectPath(this.rootDir, relativePath);
+    if (!resolved) return null;
     try {
       const stat = fs.statSync(resolved);
       if (!stat.isFile() || stat.size > 512 * 1024) return null;
@@ -378,6 +403,13 @@ export class CompanionEngine {
           pinned: !this.control.pinned,
         };
         break;
+      case "disable_agent_context":
+        if (this.agentContext.isEnabled) {
+          this.agentContext.disable();
+          this.moments = [];
+          this.translator.clearRefinements();
+        }
+        break;
       case "set_goal":
         this.control = {
           ...this.control,
@@ -392,6 +424,7 @@ export class CompanionEngine {
         }
         break;
       case "set_preview_url":
+        if (this.demoMode) throw new Error("The demo has its own local app.");
         this.devServer.setManualPreviewUrl(cmd.previewUrl ?? null);
         await this.devServer.refresh(this.snapshot, true);
         break;
@@ -401,7 +434,51 @@ export class CompanionEngine {
     return this.currentState;
   }
 
+  /** The activity tutorial uses the same feed as a normal session, with invented events. */
+  showActivityDemo(step: NonNullable<VisualState["activityDemo"]>): void {
+    if (!this.demoMode || this.demoStep) throw new Error("Expected an activity demo");
+    this.activityDemo = step;
+    if (step.step === 1) {
+      this.moments = [];
+      this.projectActivity.clear();
+      this.recentBatchFiles = [];
+      this.fileStamps.clear();
+      this.analyzer = new RepoAnalyzer(this.rootDir);
+      this.snapshot = this.analyzer.indexAll();
+      this.diffBaseline = captureDiffBaseline(this.snapshot);
+    }
+    this.control = {
+      autoFollow: true, pinned: false, manualMode: null, manualGoal: null, blueprintScope: "auto",
+    };
+    this.recomputeAndBroadcast();
+  }
+
+  /** A guided edit starts in Auto, regardless of which view the visitor explored last. */
+  beginDemoStep(step: DemoStep): void {
+    if (!this.demoMode) throw new Error("Demo steps require a simulated project");
+    if (step.index === 1) {
+      this.analyzer = new RepoAnalyzer(this.rootDir);
+      this.snapshot = this.analyzer.indexAll();
+      this.diffBaseline = captureDiffBaseline(this.snapshot);
+      this.benchmarks = new BenchmarkCollector(this.rootDir, false);
+      this.moments = [];
+      this.recentBatchFiles = [];
+      this.fileStamps.clear();
+    }
+    this.demoStep = step;
+    this.decision = new DecisionEngine({ cooldownMs: 0 });
+    this.control = {
+      autoFollow: true, pinned: false, manualMode: null, manualGoal: "Add instant product search", blueprintScope: "auto",
+    };
+    this.agentContext.setManualGoal(this.control.manualGoal);
+  }
+
   async handleFileBatch(events: FileChangeEvent[]): Promise<VisualState> {
+    events = events.filter(({ relativePath }) =>
+      !shouldIgnoreRelativePath(relativePath) &&
+      projectPath(this.rootDir, relativePath, { internal: isSideviewBenchmark(relativePath), allowMissing: true }) !== null
+    );
+    if (!events.length) return this.currentState;
     // Watchers often report one save several times. Such an echo is still analyzed, but must not
     // clear the "just added" marks, steer the view, or add another story moment.
     const changedFiles = this.registerFileStamps(events);
@@ -418,6 +495,10 @@ export class CompanionEngine {
     this.analyzer.setGitDirtyFiles(gitSnap.dirtyFiles);
     const previous = this.snapshot;
     this.snapshot = this.analyzer.applyBatch(events);
+    if (isNewWork && !this.demoStep) {
+      const changes = new Set(changedFiles);
+      this.projectActivity.record(events.filter((event) => changes.has(event.relativePath)), this.snapshot);
+    }
     // Saving a README or config file says nothing about the drawing, so earlier marks stay in place
     if (changedFiles.some((f) => isDrawnFile(previous, f) || isDrawnFile(this.snapshot, f))) {
       this.diffBaseline = captureDiffBaseline(previous);
@@ -501,6 +582,10 @@ export class CompanionEngine {
     // A line that only describes the project is not something that happened
     if (!summary || snapshot.tone === "idle") return;
     if (this.moments[0]?.summary === summary) return;
+    if (snapshot.demoIndex && this.moments[0]?.snapshot?.demoIndex === snapshot.demoIndex) {
+      // The walkthrough presents five timing samples as one user-visible step.
+      this.moments.shift();
+    }
 
     // Every moment travels with every live update, so large schemas are trimmed to what matters most
     const entities = [...snapshot.dataModel.entities]
@@ -521,8 +606,8 @@ export class CompanionEngine {
 
   private async refreshObservers(force = false): Promise<void> {
     const prevPreview = JSON.stringify(this.devServer.getState());
-    const prevCtx = JSON.stringify(this.agentContext.read(false));
-    const prevGit = JSON.stringify(this.gitObserver.read(false).summary);
+    const prevCtx = JSON.stringify(this.currentState.agentContext);
+    const prevGit = JSON.stringify(this.currentState.git);
 
     await this.devServer.refresh(this.snapshot, force);
     const nextCtx = this.agentContext.read(force);
@@ -688,6 +773,7 @@ export class CompanionEngine {
 
     if (fromBatch) {
       this.recordMoment({
+        demoIndex: this.demoStep?.index,
         headline: translated.headline,
         caption: translated.caption,
         tone: translated.tone,
@@ -698,7 +784,7 @@ export class CompanionEngine {
       });
     }
 
-    this.translator.scheduleAiRefinement({ slice, agentContext: currentContext }, () => {
+    this.translator.scheduleAiRefinement({ slice }, () => {
       this.recomputeAndBroadcast();
     });
 
@@ -718,7 +804,6 @@ export class CompanionEngine {
     return {
       version: this.version,
       projectName: this.projectName,
-      projectRoot: this.rootDir,
       headline: translated.headline,
       caption: translated.caption,
       tone: translated.tone,
@@ -727,10 +812,20 @@ export class CompanionEngine {
       switchReason: decision.reason,
       availableModes: registeredAvailable.length > 0 ? registeredAvailable : decision.availableModes,
       blueprint,
-      preview: { ...preview, ...this.snapshotter.getSnapshotStatus() },
+      preview: {
+        ...preview,
+        ...(this.cacheEnabled && preview.baseUrl ? this.snapshotter.getSnapshotStatus() : { snapshotAvailable: false }),
+      },
       dataModel,
       speed,
       agentContext: context,
+      agentContextEnabled: this.agentContext.isEnabled,
+      activityOnly: this.agentContext.activityOnly,
+      projectActivity: this.projectActivity.recent,
+      activityDemo: this.activityDemo,
+      cacheEnabled: this.cacheEnabled,
+      gitEnabled: this.gitEnabled,
+      tracesEnabled: this.tracesEnabled,
       git,
       moments: this.moments,
       retryHint: this.analyzer.getRetryHint(now),
@@ -738,6 +833,7 @@ export class CompanionEngine {
       translator: this.translator.getStatus(),
       control: { ...this.control },
       demoMode: this.demoMode,
+      demoStep: this.demoStep,
       updatedAt: now,
     };
   }

@@ -1,172 +1,127 @@
 # Sideview
 
-A live picture of what your AI coding agent is building, in plain English, next to the agent.
+**See what your agents are working on without reading code or tool calls.** Sideview turns a stream of saves and optional agent activity into a short summary. You can see what changed, what happened earlier and where to look if something needs attention.
 
-Sideview watches your project folder and draws what is happening: which screens, APIs, logic and data exist, how they connect, what the running app looks like and whether it got faster. It was designed for **T3 Code's browser sidebar** and works in any browser. It runs independently of Claude Code, Codex, OpenCode, Cursor or your editor and uses **no coding-agent tokens**.
+An agent might be revising a visitor guide, changing a spreadsheet or building a registration screen. When a check reports a problem, Sideview calls it out. Select a part of the app to see how it fits into the work. The code stays one click further away.
 
-## What it shows
+<a href="https://github.com/maxihuang123-svg/sideview/releases/download/v0.7.0/sideview-activity.mp4">
+  <picture>
+    <source media="(prefers-reduced-motion: reduce)" srcset="https://raw.githubusercontent.com/maxihuang123-svg/sideview/v0.7.0/docs/media/activity.png">
+    <img width="100%" alt="Recorded Sideview simulation. Two agents plan an open day. A guide, a spreadsheet and a registration screen change. A check reports an error, then a later check finishes cleanly." src="https://raw.githubusercontent.com/maxihuang123-svg/sideview/v0.7.0/docs/media/activity.webp">
+  </picture>
+</a>
 
-| View | What you see |
-| --- | --- |
-| **Blueprint** | The main areas of your project and how they connect. While files are being edited, the up to 6 blocks around that work. Click one to see its real code. |
-| **Live** | Your running app, following the screen the agent is editing, at desktop, tablet or sidebar width. |
-| **Data** | Tables and models with friendly names, or real types with one click. |
-| **Speed** | Real before-and-after measurements with a trend line. Hidden until there are real numbers. |
+[Watch the 26-second overview](https://github.com/maxihuang123-svg/sideview/releases/download/v0.7.0/sideview-activity.mp4) · [Still image](https://raw.githubusercontent.com/maxihuang123-svg/sideview/v0.7.0/docs/media/activity.png) · [Release and checksums](https://github.com/maxihuang123-svg/sideview/releases/tag/v0.7.0)
 
-Sideview picks the most useful view on its own. Choose or pin one at any time.
+## Try it in a minute
 
-### Opening an existing project
+Use Node.js 20+ and npm. Paste this into a terminal from any folder. npm downloads the package from the **GitHub release** and installs its dependencies. Sideview runs locally in a browser or the T3 Code sidebar. No account or API key is required.
 
-Sideview starts with an **Overview**: the project's own name and description, and two to five areas such as *Interface*, *Server* or *iOS App*. Each area shows what is inside and how many files it has. Click it to go through its files.
-
-As soon as a file is edited, the Blueprint switches to the **active files**. Two minutes after the last edit it returns to the overview. The switch above the drawing lets you choose yourself, and **Auto** hands the choice back to Sideview. Projects with up to 6 blocks fit on one drawing and need no overview.
-
-The name and description come from `package.json`, an app manifest, `app.json` or the README. Tests, docs, examples, scripts and similar folders are left out of the Blueprint.
-
-Also included:
-
-- **Story Replay**: open the history icon, pick an earlier moment and step through how the project got here. **Back to Live** returns to the present.
-- **Before/After Compare**: take a picture of your app, take another after the next change and compare them with a slider.
-- **Live traces**: if your app sends OpenTelemetry traces, blocks and connections light up with real response times. See [Live traces](docs/plugins.md#live-traces-from-your-running-app-opentelemetry).
-- **Honest gaps**: Sideview tells you when an app refuses to be embedded, needs a sign-in, or when a benchmark is too noisy to trust. It never fills in made-up results.
-
-## Quick start
-
-You need Node.js 20 or newer. Sideview is not published on npm yet, so start from a copy of this repository:
-
-```bash
-npm install
-npm run build
+```sh
+npm exec --yes --package=https://github.com/maxihuang123-svg/sideview/releases/download/v0.7.0/sideview-0.7.0.tgz -- sideview --demo
 ```
 
-### See the demo
+Open the address in the terminal, usually `http://localhost:4310`. Choose **Next update** to follow two simulated agents as they try to prevent overbooking at an open day. Notice how a change behind the scenes points back to the registration screen. Watch the first check report a problem, then see the outcome of the next one.
 
-```bash
-npm run demo
-```
+This is a **simulation**. The project files are disposable and the agent requests and results are invented. The notes marked **Demo story** explain the example. The activity panel and project map use the same local rules as a real project. Press Ctrl+C to stop and remove the temporary project.
 
-This starts a small temporary shop project with a simulated agent. Open `http://localhost:4310` and press **Next** to move through the story at your own pace.
+## Follow your own work
 
-### Watch your own project
+Install the release once, then start Sideview in the folder where you work.
 
-```bash
-npm start -- /path/to/your/project
-```
-
-Open the address it prints. If port 4310 is busy, Sideview uses the next free one (`--strict-port` turns that off).
-
-### One click in T3 Code
-
-Make the `sideview` command available once, then add it to your project:
-
-```bash
-npm link                           # inside this repository
+```sh
+npm install --global https://github.com/maxihuang123-svg/sideview/releases/download/v0.7.0/sideview-0.7.0.tgz
 cd /path/to/your/project
-npx sideview init                  # add --dry-run to only see the result
+sideview .
 ```
 
-`init` adds a **Sideview Companion** action to `.t3/t3.json`. Your other scripts and settings stay as they are, and running it twice changes nothing. To add it by hand, copy [t3.example.json](t3.example.json).
+| What you want to see | Command | What Sideview reads |
+| --- | --- | --- |
+| What changed in my folder? | `sideview .` | Project files only. A save alone doesn’t identify its author. |
+| What are the agents doing between saves? | `sideview . --agent-activity` | Also reads recent local Claude Code and Codex session logs. Shows broad actions and reported outcomes. Keeps prompts and commands out of the dashboard. |
+| What goal are they working toward? | `sideview . --agent-context` | Also looks for prompt text, file hints and Git goals. Recent prompts can appear on screen. |
 
-### Something not working?
+The default works for documents, spreadsheets, slides, designs, notebooks and software projects. Sideview uses file names and recognized code roles to summarize edits. It can’t infer the precise change to a paragraph or a spreadsheet cell. A recognized tool request can tell you an agent started a check. A result appears only when Sideview can match it to a reported outcome. Tools and agents without compatible local logs still appear through project edits.
 
-```bash
-npx sideview doctor                # add --json for scripts
-```
+Leave **Auto** on to see the latest activity and recent steps. When several agent actions arrive, a short summary groups them by provider. Sessions using the same provider share a label. In a narrow sidebar, select **Earlier activity**. Type your own goal in the title at any time. When Sideview can trace a change back to a screen, **Where to look** suggests what to check. Possible connections are labeled separately. Choose a part to understand its role, then **View code** if you want the source.
 
-This checks Node.js, file watching, your project, your running app, Ollama and screenshots. It changes nothing.
+## Explore an app
 
-## Keyboard shortcuts
+For a second simulation, run `sideview --demo shop`. Follow an agent adding search to SoundShop. Choose **Check stock**, then **Connect search**. Select **Search results** to see how the two checks fit together. Choose **Try the shop** and replace `headphones` with `studio`. Three matches become one.
+
+[![Simulated shop showing search, suggestions, a stock check and the product list](https://raw.githubusercontent.com/maxihuang123-svg/sideview/v0.7.0/docs/media/sideview.png)](https://github.com/maxihuang123-svg/sideview/releases/download/v0.7.0/sideview-demo.mp4)
+
+[Watch the 33-second shop walkthrough](https://github.com/maxihuang123-svg/sideview/releases/download/v0.7.0/sideview-demo.mp4) · [Animated version](https://raw.githubusercontent.com/maxihuang123-svg/sideview/v0.7.0/docs/media/sideview.webp)
+
+The shop has working local search endpoints and synthetic products. Sideview analyzes changes to the sample code, API and data model. The five timing samples are illustrative. Both demos work offline once installed.
+
+Larger projects start with a map of the main areas. Sideview switches to the active files when you edit them and returns to the overview after two quiet minutes. Use the history button to replay a recent change to the map. Code excerpts always show the current file.
+
+| View | What you can do |
+| --- | --- |
+| **Blueprint** | Follow a screen through an API to the code and data it uses. Inspect up to six active blocks or explore a project area. |
+| **Live** | Connect a running app in Settings or use `sideview . --preview-url http://localhost:5173`. Switch viewport sizes or compare two screenshots. |
+| **Data** | Explore models and their relationships. Switch between plain names and field types. |
+| **Speed** | Compare measurements when the project supplies benchmark data. Noisy comparisons are marked. |
+
+Sideview infers connections from code. It can miss dynamic routes and calls. [Optional OpenTelemetry traces](docs/plugins.md#live-traces-from-your-running-app-opentelemetry) add evidence from a running app.
+
+## What stays private
+
+By default Sideview reads project files, uses offline labels and serves the browser on loopback. **Agent sessions, Git status, port discovery and trace collection are off.** The Settings panel shows what is active.
+
+- **Turn off sessions and clear replay** stops access and removes agent activity and replay history for the current process. `--no-agent-context` overrides both session flags on startup. If both opt-ins are present, `--agent-activity` keeps prompt text hidden.
+- Benchmark history and requested screenshots can persist in `.sideview-cache/`. Use `--no-cache` to skip these reads and writes and disable screenshots.
+- Connecting an app or selecting a model can make network requests. Optional AI labels send project metadata, including paths and block names. Source excerpts and goals stay out of translator requests.
+- Local software can access the dashboard and request source snippets. Keep the port private and check the screen before sharing it.
+
+Read the [privacy and storage guide](docs/privacy.md) for precise file access, outbound requests, environment settings and cleanup.
+
+## T3 Code and keyboard controls
+
+With `sideview` on your PATH, run `sideview init --dry-run` in the project to see the action, then `sideview init` to add **Sideview Companion** to `.t3/t3.json`. Existing scripts are preserved. The [example action](t3.example.json) uses a fixed port. Change it with `sideview init --port 4400`.
 
 | Key | Action |
 | --- | --- |
 | `1` `2` `3` `4` | Blueprint, Live, Data, Speed |
-| `A` | Follow the agent automatically, including the Blueprint's Overview or Active files |
+| `A` | Follow changes automatically |
 | `P` | Pin or unpin the current view |
-| `,` | Open or close settings |
-| `Esc` | Close the top panel, then leave replay |
+| `,` | Open or close Settings |
+| `Esc` | Close the top panel or leave replay |
 
-## What it understands
+Run `sideview --help` for flags or `sideview doctor --json` for a local diagnostic. Add `--probe` to check common local app ports and Ollama. With the normal watch command, a busy port falls back to another one unless you specify `--strict-port`.
 
-| Area | Supported |
+## Supported projects
+
+| Area | Examples |
 | --- | --- |
-| Web and TypeScript | React, Next.js (App and Pages Router, server actions, middleware), Express, Fastify, Hono, tRPC, GraphQL, plain Node.js servers, plain HTML and JavaScript |
+| Web | React, Next.js, Express, Fastify, Hono, tRPC, GraphQL, Node.js, HTML and JavaScript |
 | Mobile | Swift and Kotlin files by role, React Native modules |
-| Other languages | Python (FastAPI, Flask, Django, SQLAlchemy), Go (Gin, Chi, Echo, GORM), Rust (Axum, Actix) |
-| Data | Prisma, Drizzle, SQL, Supabase, GraphQL types |
-| Projects | npm-style workspaces, with `@/` aliases per app |
-| Benchmarks | Vitest, Tinybench, Hyperfine, Autocannon, bundle sizes, or [simple JSON](#your-own-measurements) |
+| Services | FastAPI, Flask, Django, SQLAlchemy, Gin, Chi, Echo, GORM, Axum and Actix |
+| Data | Prisma, Drizzle, SQL, Supabase and GraphQL types |
+| Benchmarks | Vitest, Tinybench, Hyperfine, Autocannon, bundle sizes and simple JSON |
 
-Sideview reads code without running it. Routes put together while the app runs, such as a shared prefix on a router group, are shown without that prefix.
-
-### Your own measurements
-
-Save a file such as `benchmarks/search.bench.json` before and after a change:
+For a custom measurement, save a file such as `benchmarks/search.bench.json` before and after a change. The first run sets the baseline.
 
 ```json
-{ "name": "Search speed", "value": 34, "unit": "ms", "samples": 100, "variancePercent": 2.4 }
+{ "name": "Search response time", "value": 34, "unit": "ms", "samples": 100, "variancePercent": 2.4 }
 ```
 
-The first run becomes the baseline. Failed runs are rejected and noisy ones are marked.
+**Before/after screenshots** require the optional `playwright-core` peer next to Sideview and an existing Chrome or Chromium executable. Set `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` on Windows or Linux. No browser is downloaded by Sideview.
 
-## Plain-English translator
+## Develop locally
 
-Built-in rules name every block instantly and offline. If you want smoother wording, click the gear icon and choose one of five options. No restart is needed.
-
-| Provider | Default model | Needs |
-| --- | --- | --- |
-| **Rules** (default) | none | Nothing |
-| **Ollama** | your choice | Ollama running on your machine |
-| **OpenAI**, or any compatible API | `gpt-4o-mini` | API key |
-| **Anthropic** | `claude-haiku-5-5` | API key |
-| **Gemini** | `gemini-2.5-flash-lite` | API key |
-
-You can also set these before starting: `SIDEVIEW_AI_PROVIDER`, `SIDEVIEW_AI_API_KEY`, `SIDEVIEW_AI_MODEL`, `SIDEVIEW_AI_BASE_URL`, `SIDEVIEW_OLLAMA_MODEL`, `SIDEVIEW_OLLAMA_HOST`.
-
-## Before/After Compare
-
-Compare uses the free `playwright-core` package together with the Chrome you already have. Nothing is downloaded.
-
-It is already installed in a copy of this repository. If you add Sideview to a project as a package, install `playwright-core` in the same place. To use a different browser, set `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH`. This is required on Windows and Linux, where Chrome is not found automatically.
-
-## Privacy
-
-- Sideview runs on your machine, listens only on `127.0.0.1` and never edits your code.
-- To know what the agent is working on, it reads recent local session files of Claude Code, Codex, OpenCode and Cursor. Turn this off with `--no-agent-context`.
-- A cloud translator receives your current goal and the names, file paths and connections of the visible blocks. It never receives file contents. API keys are kept in memory only.
-- Benchmark history and screenshots are saved in `.sideview-cache/` inside the watched project. The folder hides itself from Git.
-
-## How it works
-
-```
-your project ──► watcher ──► analyzer ──► slicer ──────► decision engine ──► browser
- (files, Git)    groups      blocks and   the 6 blocks   picks the view      updates live
-                 saves       connections  that matter
-                                               ▲
-          running app · benchmarks · agent context · OpenTelemetry traces
-```
-
-| Folder | Role |
-| --- | --- |
-| `src/server/analyzer` | Reads code into blocks, connections and data models |
-| `src/server/observers` | Running app, benchmarks, Git, agent context, traces, screenshots |
-| `src/server/brain` | Chooses the view, writes the wording, registers views |
-| `src/server/engine.ts`, `server.ts` | Combine everything and stream it to the browser |
-| `src/client` | The React interface |
-
-To add a view of your own, read [docs/plugins.md](docs/plugins.md).
-
-## Development
-
-```bash
+```sh
+git clone https://github.com/maxihuang123-svg/sideview.git
+cd sideview
+npm ci --prefer-offline
 npm run typecheck
 npm run build
-npm test             # everything, including real-browser tests
-npm run test:e2e     # only the browser tests
-npm run bench:self   # speed and memory budget on a 120-file project
+npm run demo
 ```
 
-The browser tests use your installed Chrome and are skipped if none is found. `bench:self` fails if an update takes longer than 500 ms (95th percentile, not counting the 320 ms pause that groups several saves) or if memory reaches 150 MB.
+Run `npm test` for the full suite, `npm run test:e2e` for the browser checks and `npm run bench:self` for the 120-file performance test. Browser tests skip when no supported executable is found. Check the reported count.
 
-## License
+The [analyzer](src/server/analyzer) builds a project graph. The [engine](src/server/engine.ts) chooses the view and streams changes to the [React client](src/client). See the [extension guide](docs/plugins.md), [release checklist](docs/releasing.md) and [changelog](CHANGELOG.md).
 
-MIT
+[MIT license](LICENSE) · Sideview Contributors

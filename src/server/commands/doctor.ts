@@ -1,10 +1,13 @@
 import fs from "node:fs";
 import path from "node:path";
+import { serviceUrl } from "../serviceUrl.js";
+import { internalPath } from "../projectPaths.js";
 import { findLocalChromiumPath, isPlaywrightCoreInstalled } from "../observers/visualSnapshot.js";
 
 export interface DoctorCommandOptions {
   targetDir: string;
   json?: boolean;
+  probe?: boolean;
 }
 
 export interface DoctorCheck {
@@ -67,7 +70,7 @@ async function checkParser(): Promise<DoctorCheck> {
 }
 
 /** Loaded on demand, because a broken parser install would otherwise stop the doctor itself. */
-async function checkProject(rootDir: string): Promise<DoctorCheck[]> {
+async function checkProject(rootDir: string, probe: boolean): Promise<DoctorCheck[]> {
   try {
     const [{ RepoAnalyzer }, { DevServerObserver }] = await Promise.all([
       import("../analyzer/index.js"),
@@ -82,7 +85,7 @@ async function checkProject(rootDir: string): Promise<DoctorCheck[]> {
     const preview = await new DevServerObserver({
       rootDir,
       selfPort: 0,
-      manualPreviewUrl: process.env.SIDEVIEW_PREVIEW_URL || null,
+      autoDetect: probe,
     }).refresh(snapshot, true);
 
     return [
@@ -100,7 +103,7 @@ async function checkProject(rootDir: string): Promise<DoctorCheck[]> {
         id: "dev-server",
         label: "Live app",
         status: preview.available && preview.embeddable ? "ok" : "optional",
-        detail: !preview.available
+        detail: !probe ? "Not probed. Use doctor --probe to check common local ports" : !preview.available
           ? "No running dev server found. Start your app to unlock the live preview"
           : preview.embeddable
             ? `Running at ${preview.baseUrl} and can be shown in the sidebar`
@@ -123,7 +126,7 @@ function checkT3Action(rootDir: string): DoctorCheck {
   const missing: DoctorCheck = { ...base, status: "optional", detail: "Not set up. Run: sideview init" };
   let raw: string;
   try {
-    raw = fs.readFileSync(path.join(rootDir, ".t3", "t3.json"), "utf8");
+    raw = fs.readFileSync(internalPath(rootDir, ".t3/t3.json"), "utf8");
   } catch {
     return missing;
   }
@@ -136,9 +139,13 @@ function checkT3Action(rootDir: string): DoctorCheck {
   }
 }
 
-async function checkOllama(): Promise<DoctorCheck> {
+async function checkOllama(probe: boolean): Promise<DoctorCheck> {
+  if (!probe) return {
+    id: "ollama", label: "Local AI (Ollama)", status: "optional",
+    detail: "Not probed. Use doctor --probe to check local Ollama",
+  };
   const { listLocalOllamaModels } = await import("../server.js");
-  const host = process.env.SIDEVIEW_OLLAMA_HOST?.trim() || "http://127.0.0.1:11434";
+  const host = serviceUrl(process.env.SIDEVIEW_OLLAMA_HOST?.trim() || "http://127.0.0.1:11434", true);
   const { reachable, models } = await listLocalOllamaModels(host);
   return {
     id: "ollama",
@@ -191,9 +198,9 @@ export async function runDoctorCommand(options: DoctorCommandOptions): Promise<D
     checkNode(),
     await checkWatcher(),
     parser,
-    ...(parser.status === "ok" ? await checkProject(projectRoot) : []),
+    ...(parser.status === "ok" ? await checkProject(projectRoot, options.probe === true) : []),
     checkT3Action(projectRoot),
-    await checkOllama(),
+    await checkOllama(options.probe === true),
     checkSnapshots(),
   ];
   const report: DoctorReport = {

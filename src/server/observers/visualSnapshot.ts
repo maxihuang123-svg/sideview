@@ -2,7 +2,8 @@ import fs from "node:fs";
 import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
-import { CACHE_DIR_NAME, ensureCacheDir } from "./cacheDir.js";
+import { internalPath } from "../projectPaths.js";
+import { CACHE_DIR_NAME, ensureCacheDir, writeCacheFile } from "./cacheDir.js";
 
 export type SnapshotSlot = "before" | "after";
 
@@ -114,13 +115,11 @@ function firstLine(err: unknown): string {
  */
 export class VisualSnapshotter {
   private readonly rootDir: string;
-  private readonly snapshotDir: string;
   private inflight: Promise<SnapshotCaptureResult> | null = null;
   private availability: { value: boolean; checkedAt: number } | null = null;
 
   constructor(rootDir: string) {
     this.rootDir = path.resolve(rootDir);
-    this.snapshotDir = path.join(this.rootDir, CACHE_DIR_NAME, "snapshots");
   }
 
   /** `snapshotAvailable` means "this machine can take a snapshot"; the URLs say which images exist. */
@@ -145,8 +144,8 @@ export class VisualSnapshotter {
 
   getSnapshotPath(slot: SnapshotSlot): string | null {
     if (slot !== "before" && slot !== "after") return null;
-    const candidate = path.join(this.snapshotDir, `${slot}.png`);
     try {
+      const candidate = internalPath(this.rootDir, path.join(CACHE_DIR_NAME, "snapshots", `${slot}.png`));
       // lstat, so a planted symlink can never make Sideview serve a file from elsewhere
       return fs.lstatSync(candidate).isFile() ? candidate : null;
     } catch {
@@ -222,14 +221,7 @@ export class VisualSnapshotter {
 
     try {
       const dir = ensureCacheDir(this.rootDir, "snapshots");
-      const afterPath = path.join(dir, "after.png");
-      const pendingPath = path.join(dir, "after.png.tmp");
-      // Write first, rotate second: a full disk must not cost the user the existing "after" image
-      fs.writeFileSync(pendingPath, png);
-      if (fs.existsSync(afterPath)) {
-        fs.renameSync(afterPath, path.join(dir, "before.png"));
-      }
-      fs.renameSync(pendingPath, afterPath);
+      writeCacheFile(dir, "after.png", png, "before.png");
       return { ok: true, available: true };
     } catch (err) {
       return { ok: false, available: true, reason: `Could not save the snapshot: ${firstLine(err)}` };

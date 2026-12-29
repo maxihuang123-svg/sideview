@@ -127,8 +127,8 @@ function getPropertyKeyName(prop: AstNode): string | null {
 
 export function friendlyFieldName(raw: string): string {
   return raw
-    .replace(/_id$/i, "")
-    .replace(/Id$/, "")
+    .replace(/_id$/i, " ID")
+    .replace(/Id$/, " ID")
     .replace(/[_-]+/g, " ")
     .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
     .trim()

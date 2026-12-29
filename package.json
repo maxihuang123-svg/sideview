@@ -1,31 +1,46 @@
 {
   "name": "sideview",
-  "version": "0.6.0",
-  "description": "Open-source, real-time visual companion for AI coding agents",
+  "version": "0.7.0",
+  "description": "Follow agent activity and project changes in plain language without reading code or tool calls.",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/maxihuang123-svg/sideview.git"
+  },
+  "homepage": "https://github.com/maxihuang123-svg/sideview#readme",
+  "bugs": {
+    "url": "https://github.com/maxihuang123-svg/sideview/issues"
+  },
   "type": "module",
   "bin": {
-    "sideview": "./dist/server/cli.js"
+    "sideview": "dist/server/cli.js"
   },
   "files": [
-    "dist",
-    "docs",
+    "dist/client/",
+    "dist/server/**/*.js",
+    "dist/shared/**/*.js",
+    "dist/THIRD_PARTY_NOTICES.txt",
+    "docs/plugins.md",
+    "docs/privacy.md",
     "README.md",
+    "CHANGELOG.md",
     "LICENSE",
     "t3.example.json"
   ],
   "scripts": {
     "dev": "tsx src/server/cli.ts",
     "dev:client": "vite",
-    "build": "npm run build:server && npm run build:client",
-    "build:server": "tsc -p tsconfig.json",
+    "build": "node scripts/prepare-dist.mjs && npm run build:server && npm run build:client",
+    "build:server": "tsc -p tsconfig.json && node -e \"require('node:fs').chmodSync('dist/server/cli.js', 0o755)\"",
     "build:client": "vite build",
     "start": "node dist/server/cli.js",
     "demo": "node dist/server/cli.js --demo",
     "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.client.json",
     "test": "vitest run",
     "test:e2e": "vitest run tests/e2e.playwright.test.ts",
-    "bench:self": "node scripts/perf-budget.mjs"
+    "bench:self": "node scripts/perf-budget.mjs",
+    "prepack": "npm run build",
+    "verify:package": "node scripts/verify-package.mjs"
   },
   "keywords": [
     "ai",
@@ -37,11 +52,7 @@
   ],
   "dependencies": {
     "@parcel/watcher": "^2.5.1",
-    "lucide-react": "^0.511.0",
-    "motion": "^12.15.0",
-    "oxc-parser": "^0.72.2",
-    "react": "^19.1.0",
-    "react-dom": "^19.1.0"
+    "oxc-parser": "^0.72.2"
   },
   "peerDependencies": {
     "playwright-core": ">=1.40.0"
@@ -56,7 +67,11 @@
     "@types/react": "^19.1.4",
     "@types/react-dom": "^19.1.5",
     "@vitejs/plugin-react": "^4.5.0",
+    "lucide-react": "^0.511.0",
+    "motion": "^12.15.0",
     "playwright-core": "^1.66.1",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0",
     "tsx": "^4.19.4",
     "typescript": "^5.8.3",
     "vite": "^6.3.5",

@@ -33,11 +33,12 @@ export class GitObserver {
     dirtyFiles: new Map(),
   };
 
-  constructor(rootDir: string) {
+  constructor(rootDir: string, private readonly enabled = true) {
     this.rootDir = rootDir;
   }
 
   read(force = false): GitSnapshot {
+    if (!this.enabled) return this.cached;
     const now = Date.now();
     if (!force && now - this.lastReadAt < 2500) {
       return this.cached;
@@ -53,7 +54,7 @@ export class GitObserver {
         env: GIT_ENV,
       }).trim();
 
-      const statusOut = execFileSync("git", ["status", "--porcelain", "-uall"], {
+      const statusOut = execFileSync("git", ["-c", "core.fsmonitor=false", "status", "--porcelain", "-uall", "--ignore-submodules=all", "--", "."], {
         cwd: this.rootDir,
         encoding: "utf8",
         timeout: 600,
@@ -81,7 +82,7 @@ export class GitObserver {
       let addedLines = 0;
       let deletedLines = 0;
       try {
-        const diffOut = execFileSync("git", ["diff", "--numstat"], {
+        const diffOut = execFileSync("git", ["-c", "core.fsmonitor=false", "diff", "--no-ext-diff", "--no-textconv", "--numstat", "--ignore-submodules=all", "--", "."], {
           cwd: this.rootDir,
           encoding: "utf8",
           timeout: 600,

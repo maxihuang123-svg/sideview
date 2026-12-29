@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { isSideviewBenchmark, projectPath } from "./projectPaths.js";
 
 export type FileChangeKind = "create" | "update" | "delete";
 
@@ -12,6 +13,12 @@ export interface FileChangeEvent {
 
 export const IGNORED_DIR_NAMES = new Set([
   ".git",
+  ".claude",
+  ".codex",
+  ".cursor",
+  ".opencode",
+  ".t3",
+  ".local",
   "node_modules",
   "dist",
   "build",
@@ -44,15 +51,9 @@ const IGNORED_FILE_NAMES = new Set([
 ]);
 
 export function shouldIgnoreRelativePath(relPath: string): boolean {
-  const normalized = relPath.replace(/\\/g, "/").replace(/^\/+/, "");
-  if (!normalized) return true;
-  const parts = normalized.split("/");
-  for (let i = 0; i < parts.length; i++) {
-    const seg = parts[i];
-    if (i < parts.length - 1 && IGNORED_DIR_NAMES.has(seg)) {
-      return true;
-    }
-  }
+  if (isSideviewBenchmark(relPath)) return false;
+  const parts = relPath.replace(/\\/g, "/").split("/");
+  if (parts.some((part) => !part || part.startsWith(".") || IGNORED_DIR_NAMES.has(part))) return true;
   const base = parts[parts.length - 1];
   if (IGNORED_FILE_NAMES.has(base)) return true;
   if (base.endsWith(".tmp") || base.endsWith(".swp") || base.endsWith("~")) return true;
@@ -76,7 +77,7 @@ export function scanProjectFiles(rootDir: string, maxFiles = 2500): string[] {
       const fullPath = path.join(current, entry.name);
       const relPath = path.relative(rootDir, fullPath).replace(/\\/g, "/");
       if (entry.isDirectory()) {
-        if (!IGNORED_DIR_NAMES.has(entry.name) && !entry.name.startsWith(".git")) {
+        if (relPath === ".sideview" || !shouldIgnoreRelativePath(relPath)) {
           stack.push(fullPath);
         }
       } else if (entry.isFile()) {
@@ -158,7 +159,8 @@ export class RepoWatcher {
         if (!filename) return;
         const rel = filename.toString().replace(/\\/g, "/");
         if (shouldIgnoreRelativePath(rel)) return;
-        const abs = path.join(this.rootDir, rel);
+        const abs = projectPath(this.rootDir, rel, { internal: isSideviewBenchmark(rel), allowMissing: true });
+        if (!abs) return;
         const exists = fs.existsSync(abs);
         this.enqueue({
           relativePath: rel,

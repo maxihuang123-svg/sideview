@@ -2,6 +2,10 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import type { ControlCommand, StoryMoment, ViewMode, VisualState } from "../shared/types";
 import { useCompanionState } from "./hooks/useCompanionState";
+import { ActivityOverview } from "./components/ActivityOverview";
+import { DemoGuide } from "./components/DemoGuide";
+import { InformationOverview } from "./components/InformationOverview";
+import { plainState } from "./utils/plainOverview";
 import { Header } from "./components/Header";
 import { ReplayBar } from "./components/ReplayBar";
 import { BlueprintView } from "./components/BlueprintView";
@@ -34,6 +38,13 @@ export const App: React.FC = () => {
   const [replayMoment, setReplayMoment] = useState<StoryMoment | null>(null);
   const [peekResetCount, setPeekResetCount] = useState(0);
   const peekOpenRef = useRef(false);
+
+  useEffect(() => {
+    if (!state?.agentContextEnabled) {
+      setReplayMoment(null);
+      setMilestonesOpen(false);
+    }
+  }, [state?.agentContextEnabled]);
 
   const replayMomentId: string | null = replayMoment?.id ?? null;
   const snapshot = replayMoment?.snapshot ?? null;
@@ -108,7 +119,7 @@ export const App: React.FC = () => {
     );
   }
 
-  const view: VisualState = snapshot
+  const current: VisualState = snapshot
     ? {
         ...state,
         headline: snapshot.headline,
@@ -120,17 +131,36 @@ export const App: React.FC = () => {
         speed: snapshot.speed,
       }
     : state;
+  const plain = state.control.autoFollow;
+  const view = plain ? plainState(current, snapshot?.demoIndex ?? state.demoStep?.index) : current;
+
+  const showActivity = !snapshot && !state.demoStep && (plain || Boolean(state.activityDemo));
+  const onlyActivity = showActivity && view.activeMode === "blueprint" && view.blueprint.nodes.length === 0;
+  const activity = showActivity ? <ActivityOverview state={state} connected={connected} onAdvance={triggerDemo}
+    onSettings={() => setSettingsOpen(true)} /> : null;
+  const layout = state.demoStep ? " demo-shell" : showActivity && !onlyActivity ? " work-shell" : "";
 
   return (
-    <div className="app-shell" data-mode={view.activeMode} data-replay={snapshot ? "true" : undefined}>
+    <div className={"app-shell" + layout} data-mode={view.activeMode} data-plain={plain} data-replay={snapshot ? "true" : undefined}>
       <div className="ambient-glow" />
 
+      {!onlyActivity && activity}
+      {state.demoStep && (
+        <DemoGuide key={state.demoStep.index} step={state.demoStep} onAdvance={async (action) => {
+          setReplayMoment(null);
+          setMilestonesOpen(false);
+          setPeekResetCount((n) => n + 1);
+          return triggerDemo(action);
+        }} />
+      )}
+
       <Header
-        state={view}
+        state={onlyActivity ? { ...view, caption: state.agentContextEnabled
+          ? "Following agent activity and project changes." : "Following changes in this folder." } : view}
+        onOpenSettings={() => setSettingsOpen(true)}
         connected={connected}
         onSetGoal={(goal) => void sendControl({ action: "set_goal", goal })}
         onJumpMode={(mode) => controlLive({ action: "set_mode", mode })}
-        onDemoNext={state.demoMode ? () => void triggerDemo("next") : undefined}
         milestonesOpen={milestonesOpen}
         onMilestonesOpenChange={setMilestonesOpen}
         replayMomentId={replayMomentId}
@@ -159,9 +189,13 @@ export const App: React.FC = () => {
             exit={{ opacity: 0, y: -6, scale: 0.99 }}
             transition={{ duration: 0.34, ease: [0.22, 1, 0.36, 1] }}
           >
-            {view.activeMode === "blueprint" && (
+            {onlyActivity && activity}
+            {!onlyActivity && view.activeMode === "blueprint" && (
               <BlueprintView
+                key={plain ? "overview" : "details"}
                 blueprint={view.blueprint}
+                plain={plain}
+                demo={Boolean(view.demoStep)}
                 onSetScope={
                   snapshot
                     ? undefined
@@ -175,16 +209,20 @@ export const App: React.FC = () => {
             {view.activeMode === "preview" && (
               <LivePreviewView
                 preview={view.preview}
+                demo={state.demoMode}
                 onSelectRoute={(route) => void sendControl({ action: "set_route", route })}
                 onSetPreviewUrl={(previewUrl) =>
-                  void sendControl({ action: "set_preview_url", previewUrl })
+                  sendControl({ action: "set_preview_url", previewUrl })
                 }
-                onCaptureSnapshot={captureSnapshot}
+                onCaptureSnapshot={state.cacheEnabled ? captureSnapshot : undefined}
                 replaying={snapshot !== null}
               />
             )}
-            {view.activeMode === "data" && <DataView dataModel={view.dataModel} />}
-            {view.activeMode === "speed" && <SpeedView speed={view.speed} />}
+            {view.activeMode === "data" && (plain ? (
+              <InformationOverview model={view.dataModel} demo={view.demoMode}
+                onDetails={() => controlLive({ action: "set_mode", mode: "data" })} />
+            ) : <DataView dataModel={view.dataModel} />)}
+            {view.activeMode === "speed" && <SpeedView speed={view.speed} simulated={state.demoMode} />}
           </motion.div>
         </AnimatePresence>
 
@@ -200,6 +238,14 @@ export const App: React.FC = () => {
 
         {settingsOpen && (
           <SettingsSheet
+            contextEnabled={state.agentContextEnabled}
+            activityOnly={state.activityOnly}
+            contextSource={state.agentContext.source}
+            onDisableContext={() => sendControl({ action: "disable_agent_context" })}
+            demo={state.demoMode}
+            cacheEnabled={state.cacheEnabled}
+            gitEnabled={state.gitEnabled}
+            tracesEnabled={state.tracesEnabled}
             translator={state.translator}
             preview={state.preview}
             onClose={() => setSettingsOpen(false)}

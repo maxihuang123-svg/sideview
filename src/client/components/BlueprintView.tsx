@@ -8,10 +8,13 @@ import type {
   NodeKind,
   NodeSnippetResponse,
 } from "../../shared/types";
+import { screenToCheck } from "../utils/plainOverview";
 import { routeEdges, type CardRect, type EdgeHeading, type RoutedEdge } from "../utils/routeEdges";
 
 interface BlueprintViewProps {
   blueprint: BlueprintState;
+  plain?: boolean;
+  demo?: boolean;
   /** Switches between the areas of the whole project and the files being worked on; left out while replaying */
   onSetScope?: (scope: BlueprintScope) => void;
   /** Any change to this value closes Code Peek (used for Escape and replay steps) */
@@ -130,6 +133,8 @@ function renderKindIcon(kind: NodeKind) {
 
 export const BlueprintView: React.FC<BlueprintViewProps> = ({
   blueprint,
+  plain = false,
+  demo = false,
   onSetScope,
   resetSelectionKey,
   onPeekChange,
@@ -137,6 +142,7 @@ export const BlueprintView: React.FC<BlueprintViewProps> = ({
 }) => {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   /** File picked from the list of an area; until then its main file is shown */
+  const [showCodeFor, setShowCodeFor] = useState<string | null>(null);
   const [pickedFile, setPickedFile] = useState<string | null>(null);
   const [snippet, setSnippet] = useState<NodeSnippetResponse | null>(null);
   const [loadingSnippet, setLoadingSnippet] = useState(false);
@@ -158,7 +164,8 @@ export const BlueprintView: React.FC<BlueprintViewProps> = ({
 
   useEffect(() => {
     setPickedFile(null);
-  }, [selectedId]);
+    setShowCodeFor(null);
+  }, [selectedId, plain]);
 
   const isOverview = blueprint.scope === "overview";
   const memberFiles = useMemo(() => {
@@ -166,7 +173,9 @@ export const BlueprintView: React.FC<BlueprintViewProps> = ({
     if (!selectedNode || files.length < 2) return [];
     return [selectedNode.filePath, ...files.filter((f) => f !== selectedNode.filePath)];
   }, [selectedNode]);
-  const peekFile = pickedFile && memberFiles.includes(pickedFile) ? pickedFile : (selectedNode?.filePath ?? null);
+  const showCode = !plain || (selectedId !== null && showCodeFor === selectedId);
+  const peekFile = !showCode ? null
+    : pickedFile && memberFiles.includes(pickedFile) ? pickedFile : (selectedNode?.filePath ?? null);
 
   const peekOpen = selectedNode !== null;
   useEffect(() => {
@@ -259,15 +268,21 @@ export const BlueprintView: React.FC<BlueprintViewProps> = ({
   }, [peekFile]);
 
   const connectedLabels = useMemo(() => {
-    if (!selectedNode) return { outgoing: [] as string[], incoming: [] as string[] };
+    if (!selectedNode) return { outgoing: [], incoming: [], possible: [] };
     const nodeById = new Map(blueprint.nodes.map((n) => [n.id, n.label]));
     const outgoing: string[] = [];
     const incoming: string[] = [];
+    const possible = new Set<string>();
     for (const e of blueprint.edges) {
+      if (e.evidence === "inferred") {
+        const other = e.from === selectedNode.id ? e.to : e.to === selectedNode.id ? e.from : null;
+        if (other && nodeById.has(other)) possible.add(nodeById.get(other)!);
+        continue;
+      }
       if (e.from === selectedNode.id && nodeById.has(e.to)) outgoing.push(nodeById.get(e.to)!);
       if (e.to === selectedNode.id && nodeById.has(e.from)) incoming.push(nodeById.get(e.from)!);
     }
-    return { outgoing, incoming };
+    return { outgoing, incoming, possible: [...possible] };
   }, [selectedNode, blueprint.nodes, blueprint.edges]);
 
   if (blueprint.nodes.length === 0) {
@@ -278,12 +293,13 @@ export const BlueprintView: React.FC<BlueprintViewProps> = ({
         </div>
         <div className="empty-title">Watching your workspace</div>
         <div className="empty-sub">
-          As soon as your coding agent creates or edits screens, APIs, logic, or data models, they will glide into view here.
+          Save a change to see which parts of your app it touches.
         </div>
       </div>
     );
   }
 
+  const check = plain && !demo ? screenToCheck(blueprint) : null;
   const hasEdits = blueprint.nodes.some((n) => n.status === "building" || n.status === "updating");
   const fileCount = blueprint.nodes.reduce((sum, n) => sum + (n.memberCount ?? 0), 0);
   // Picking another file of the same area keeps the old code in place until the new one has arrived
@@ -309,6 +325,15 @@ export const BlueprintView: React.FC<BlueprintViewProps> = ({
               </button>
             ))}
           </div>
+        )}
+        {check && (
+          <aside className="where-to-look" aria-label="Where to look">
+            <Layout size={19} aria-hidden />
+            <div>
+              <span>{check.possible ? "Possible connection" : "Where to look"}</span>
+              <p><strong>{check.screen}</strong> · {check.reason}</p>
+            </div>
+          </aside>
         )}
         <div className="bp-graph-canvas" ref={canvasRef}>
           {/* Real measured cubic-bezier SVG connector layer */}
@@ -410,11 +435,11 @@ export const BlueprintView: React.FC<BlueprintViewProps> = ({
                           <div className="bp-card-body">
                             <div className="bp-card-top">
                               <span className="bp-card-title">{node.label}</span>
-                              <span className={`bp-chip ${count ? "count" : node.status}`}>
+                              {(count || node.chipLabel) && <span className={`bp-chip ${count ? "count" : node.status}`}>
                                 {count ?? node.chipLabel}
-                              </span>
+                              </span>}
                             </div>
-                            {!compact && <div className="bp-card-sub">{subtitle}</div>}
+                            {(!compact || plain) && <div className="bp-card-sub">{subtitle}</div>}
                           </div>
                         </motion.button>
                       );
@@ -433,7 +458,7 @@ export const BlueprintView: React.FC<BlueprintViewProps> = ({
         ) : (
           blueprint.totalRepoNodes > blueprint.nodes.length && (
             <div className="bp-slice-note">
-              {hasEdits
+              {plain ? "Showing the parts around this change" : hasEdits
                 ? `Focused on ${plural(blueprint.nodes.length, "active piece")} · ${blueprint.totalRepoNodes} total in project`
                 : `Showing ${blueprint.nodes.length} of ${plural(blueprint.totalRepoNodes, "piece")} in project`}
             </div>
@@ -471,10 +496,12 @@ export const BlueprintView: React.FC<BlueprintViewProps> = ({
                 </button>
               </div>
 
-              <div className="code-peek-path" title={peekFile ?? undefined}>
-                {peekFile}
-                {selectedNode.routePath ? ` · ${selectedNode.routePath}` : ""}
-              </div>
+              {showCode ? (
+                <div className="code-peek-path" title={peekFile ?? undefined}>
+                  {peekFile}
+                  {selectedNode.routePath ? ` · ${selectedNode.routePath}` : ""}
+                </div>
+              ) : <p className="overview-role">{selectedNode.subtitle}</p>}
 
               {selectedNode.observedLatencyMs != null && (
                 <div className="code-peek-observed">
@@ -483,18 +510,21 @@ export const BlueprintView: React.FC<BlueprintViewProps> = ({
                 </div>
               )}
 
-              {(connectedLabels.incoming.length > 0 || connectedLabels.outgoing.length > 0) && (
+              {(connectedLabels.incoming.length > 0 || connectedLabels.outgoing.length > 0 || connectedLabels.possible.length > 0) && (
                 <div className="code-peek-links">
                   {connectedLabels.incoming.length > 0 && (
-                    <span>Used by: {connectedLabels.incoming.join(", ")}</span>
+                    <span>Used by {connectedLabels.incoming.join(", ")}</span>
                   )}
                   {connectedLabels.outgoing.length > 0 && (
-                    <span>Talks to: {connectedLabels.outgoing.join(", ")}</span>
+                    <span>{plain ? "Uses " : "Talks to "}{connectedLabels.outgoing.join(", ")}</span>
+                  )}
+                  {connectedLabels.possible.length > 0 && (
+                    <span>May connect to {connectedLabels.possible.join(", ")}</span>
                   )}
                 </div>
               )}
 
-              {memberFiles.length > 0 && (
+              {showCode && memberFiles.length > 0 && (
                 <>
                   <ul className="peek-files" aria-label={`Files in ${selectedNode.label}`}>
                     {memberFiles.map((file) => {
@@ -522,7 +552,11 @@ export const BlueprintView: React.FC<BlueprintViewProps> = ({
                 </>
               )}
 
-              {showsSnippet ? (
+              {!showCode ? (
+                <button type="button" className="overview-link" onClick={() => setShowCodeFor(selectedNode.id)}>
+                  View code
+                </button>
+              ) : showsSnippet ? (
                 <>
                   {replaying && <div className="code-peek-note">Code shown is today's version</div>}
                   <pre className={`code-snippet-box ${isStale ? "stale" : ""}`} aria-busy={isStale}>

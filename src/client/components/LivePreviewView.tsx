@@ -15,8 +15,9 @@ import type { PreviewState } from "../../shared/types";
 
 interface LivePreviewViewProps {
   preview: PreviewState;
+  demo?: boolean;
   onSelectRoute: (route: string) => void;
-  onSetPreviewUrl: (url: string) => void;
+  onSetPreviewUrl: (url: string) => Promise<boolean>;
   onCaptureSnapshot?: () => Promise<{ ok: boolean; error?: string }>;
   /** True while showing a past moment; the running app itself can't be rewound */
   replaying?: boolean;
@@ -98,13 +99,15 @@ const CompareSlider: React.FC<CompareSliderProps> = ({ beforeUrl, afterUrl }) =>
 
 export const LivePreviewView: React.FC<LivePreviewViewProps> = ({
   preview,
+  demo = false,
   onSelectRoute,
   onSetPreviewUrl,
   onCaptureSnapshot,
   replaying = false,
 }) => {
-  const [scaleMode, setScaleMode] = useState<ScaleMode>("desktop");
+  const [scaleMode, setScaleMode] = useState<ScaleMode>(demo ? "narrow" : "desktop");
   const [reloadNonce, setReloadNonce] = useState(0);
+  const [invalidUrl, setInvalidUrl] = useState(false);
   const [urlInput, setUrlInput] = useState(preview.baseUrl ?? "http://localhost:5173");
   const viewportRef = useRef<HTMLDivElement | null>(null);
   const [viewportSize, setViewportSize] = useState({ width: 380, height: 460 });
@@ -164,7 +167,7 @@ export const LivePreviewView: React.FC<LivePreviewViewProps> = ({
   const submitManualUrl = (e: React.FormEvent) => {
     e.preventDefault();
     const cleaned = urlInput.trim();
-    if (cleaned) onSetPreviewUrl(cleaned);
+    if (cleaned) void onSetPreviewUrl(cleaned).then((ok) => setInvalidUrl(!ok));
   };
 
   const virtualWidth = VIEWPORT_WIDTHS[scaleMode];
@@ -192,13 +195,13 @@ export const LivePreviewView: React.FC<LivePreviewViewProps> = ({
             >
               {Array.from(new Set([preview.activeRoute, ...preview.routes])).map((route) => (
                 <option key={route} value={route}>
-                  {preview.baseUrl?.replace(/^https?:\/\//, "")}
+                  {demo ? "SoundShop" : preview.baseUrl?.replace(/^https?:\/\//, "")}
                   {route}
                 </option>
               ))}
             </select>
           ) : (
-            <span className="preview-route-select">No dev server running</span>
+            <span className="preview-route-select">{preview.baseUrl || preview.autoDetect ? "App unavailable" : "Preview off"}</span>
           )}
         </div>
 
@@ -314,6 +317,7 @@ export const LivePreviewView: React.FC<LivePreviewViewProps> = ({
             className="preview-iframe"
             title="Live application preview"
             src={preview.fullUrl}
+            referrerPolicy="no-referrer"
             // Stays mounted while comparing so the app keeps its place
             inert={comparing}
             style={
@@ -343,18 +347,29 @@ export const LivePreviewView: React.FC<LivePreviewViewProps> = ({
               <ExternalLink size={13} />
             </a>
           </div>
+        ) : demo ? (
+          <div className="preview-fallback">
+            <div className="empty-ring"><Monitor size={20} /></div>
+            <div className="empty-title">No live app connected</div>
+            <div className="empty-sub">Outside apps stay disconnected during a simulation.
+              Choose Auto to keep following the work.</div>
+          </div>
         ) : (
           <div className="preview-fallback">
             <div className="empty-ring">
               <Monitor size={20} />
             </div>
-            <div className="empty-title">Waiting for your app's dev server</div>
+            <div className="empty-title">{preview.baseUrl || preview.autoDetect ? "Waiting for your app" : "Connect a running app"}</div>
             <div className="empty-sub">
-              Start your frontend dev server and Sideview will detect it automatically — or paste its local URL below.
+              {preview.autoDetect
+                ? "Looking for a dev server on common local ports."
+                : "Start your app and enter its address. Sideview will open it here and follow screen changes."}
             </div>
+            {invalidUrl && <p role="alert" className="settings-error">Use a local URL or HTTPS without credentials or a query.</p>}
             <form className="manual-url-form" onSubmit={submitManualUrl}>
               <input
                 className="manual-url-input"
+                aria-label="App URL"
                 type="url"
                 value={urlInput}
                 onChange={(e) => setUrlInput(e.target.value)}

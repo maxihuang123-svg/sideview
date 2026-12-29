@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { isNoiseFolder } from "../analyzer/noise.js";
+import { projectPath } from "../projectPaths.js";
 import { capitalizeWords } from "../naming.js";
 
 /** What the project calls itself, read from its own files. */
@@ -38,7 +39,7 @@ const TEMPLATE_HEADING = /^(?:readme|welcome|getting started|about|overview|intr
 
 function readText(filePath: string): string | null {
   try {
-    const stat = fs.statSync(filePath);
+    const stat = fs.lstatSync(filePath);
     return stat.isFile() && stat.size <= MAX_FILE_BYTES ? fs.readFileSync(filePath, "utf8") : null;
   } catch {
     return null;
@@ -175,6 +176,7 @@ function readAppManifest(dir: string): PartialMetadata {
   const app = readJsonObject(path.join(dir, "app.json"));
   const expo = app?.expo as Record<string, unknown> | undefined;
   const manifests = ["", "public", "static"]
+    .filter((folder) => !folder || projectPath(dir, folder))
     .flatMap((folder) => WEB_MANIFESTS.map((file) => readJsonObject(path.join(dir, folder, file))))
     .filter((manifest) => manifest !== null);
   const candidates = [expo, app, ...manifests].filter((source) => source && typeof source === "object");
@@ -245,17 +247,12 @@ export function readProjectMetadata(rootDir: string): ProjectMetadata {
   const root = path.resolve(rootDir);
   const found = firstOf([readPackageJson(root), readAppManifest(root), readReadme(root), readTomlManifests(root)]);
   const name = found.name ?? readNestedApp(root).name ?? readFolderName(root);
-  const description =
-    found.description ??
-    // Agent guides usually open with what the project is
-    firstOf(["AGENTS.md", "CLAUDE.md"].map((file) => parseMarkdown(readText(path.join(root, file))))).description ??
-    null;
-  return { name, description };
+  return { name, description: found.description ?? null };
 }
 
 /** True for files whose change may rename or re-describe the project. */
 export function isProjectMetadataFile(relativePath: string): boolean {
-  return /^(?:[^/]+\/){0,2}(?:package\.json|app\.json|manifest\.(?:webmanifest|json)|readme(?:\.\w+)?|pyproject\.toml|cargo\.toml|agents\.md|claude\.md)$/i.test(
+  return /^(?:[^/]+\/){0,2}(?:package\.json|app\.json|manifest\.(?:webmanifest|json)|readme(?:\.\w+)?|pyproject\.toml|cargo\.toml)$/i.test(
     relativePath
   );
 }

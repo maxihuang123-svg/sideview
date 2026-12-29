@@ -1,5 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
+import { projectPath } from "../projectPaths.js";
+import { serviceUrl } from "../serviceUrl.js";
 import type { PreviewState } from "../../shared/types.js";
 import type { RepoGraphSnapshot } from "../analyzer/index.js";
 
@@ -16,14 +18,6 @@ export interface EmbedProbeResult {
 // Matches a whole path word, so "/auth/callback" and "/login.html" count but "/authors" does not
 const AUTH_PATH_PATTERN = /\/(?:login|signin|sign-in|sso|auth|authorize|authenticate)(?![a-z])/i;
 
-function pathnameOf(url: string): string {
-  try {
-    return new URL(url).pathname;
-  } catch {
-    return "/";
-  }
-}
-
 /**
  * Checks whether a local URL is reachable, whether it sits behind a sign-in wall, and whether
  * HTTP security headers (X-Frame-Options or CSP frame-ancestors) will block embedding inside an iframe.
@@ -33,12 +27,34 @@ export async function probePreviewUrl(url: string, timeoutMs = 1200): Promise<Em
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const res = await fetch(url, {
-      method: "GET",
-      redirect: "follow",
-      signal: controller.signal,
-      headers: { Accept: "text/html,application/xhtml+xml,*/*;q=0.8" },
-    });
+    let current = new URL(url);
+    let res: Response;
+    for (let hop = 0; ; hop++) {
+      res = await fetch(current.href, {
+        method: "GET",
+        redirect: "manual",
+        signal: controller.signal,
+        headers: { Accept: "text/html,application/xhtml+xml,*/*;q=0.8" },
+      });
+      void res.body?.cancel().catch(() => {});
+      const location = res.headers.get("location");
+      if (res.status < 300 || res.status >= 400 || !location) break;
+
+      const redirect = new URL(location, current);
+      const signIn = redirect.pathname.match(AUTH_PATH_PATTERN);
+      const outside = redirect.origin !== current.origin || redirect.username || redirect.password;
+      if (signIn || outside || hop >= 4) {
+        return {
+          reachable: true,
+          embeddable: false,
+          authBlocked: Boolean(signIn),
+          blockReason: signIn ? `Route redirects to a login screen (${signIn[0]})`
+            : outside ? "The app redirects to a different origin" : "Too many redirects",
+          statusCode: res.status,
+        };
+      }
+      current = redirect;
+    }
 
     if (res.status === 401 || res.status === 403) {
       return {
@@ -46,17 +62,6 @@ export async function probePreviewUrl(url: string, timeoutMs = 1200): Promise<Em
         embeddable: false,
         authBlocked: true,
         blockReason: `Route requires sign-in (HTTP ${res.status})`,
-        statusCode: res.status,
-      };
-    }
-
-    const finalPath = pathnameOf(res.url || url);
-    if (AUTH_PATH_PATTERN.test(finalPath) && !AUTH_PATH_PATTERN.test(pathnameOf(url))) {
-      return {
-        reachable: true,
-        embeddable: false,
-        authBlocked: true,
-        blockReason: `Route redirects to a login screen (${finalPath})`,
         statusCode: res.status,
       };
     }
@@ -121,7 +126,8 @@ export async function probePreviewUrl(url: string, timeoutMs = 1200): Promise<Em
 }
 
 function guessPreferredPortsFromPackageJson(rootDir: string): number[] {
-  const pkgPath = path.join(rootDir, "package.json");
+  const pkgPath = projectPath(rootDir, "package.json");
+  if (!pkgPath) return COMMON_DEV_PORTS;
   try {
     const raw = fs.readFileSync(pkgPath, "utf8");
     const pkg = JSON.parse(raw) as {
@@ -227,6 +233,8 @@ export class DevServerObserver {
   private readonly rootDir: string;
   private selfPort: number;
   private manualBaseUrl: string | null;
+  private autoDetect: boolean;
+  private revision = 0;
   private manualRoute: string | null = null;
   private lastProbeAt = 0;
   private cachedState: PreviewState = {
@@ -244,10 +252,11 @@ export class DevServerObserver {
     lastUpdatedAt: 0,
   };
 
-  constructor(options: { rootDir: string; selfPort: number; manualPreviewUrl?: string | null }) {
+  constructor(options: { rootDir: string; selfPort: number; manualPreviewUrl?: string | null; autoDetect?: boolean }) {
     this.rootDir = path.resolve(options.rootDir);
     this.selfPort = options.selfPort;
-    this.manualBaseUrl = options.manualPreviewUrl ? options.manualPreviewUrl.replace(/\/+$/, "") : null;
+    this.manualBaseUrl = options.manualPreviewUrl ? serviceUrl(options.manualPreviewUrl) : null;
+    this.autoDetect = !this.manualBaseUrl && options.autoDetect === true;
   }
 
   /** Sideview may land on another port than requested; it must never mistake itself for the user's app. */
@@ -256,7 +265,9 @@ export class DevServerObserver {
   }
 
   setManualPreviewUrl(url: string | null): void {
-    this.manualBaseUrl = url ? url.trim().replace(/\/+$/, "") : null;
+    this.manualBaseUrl = url ? serviceUrl(url) : null;
+    this.autoDetect = false;
+    this.revision++;
     this.lastProbeAt = 0;
   }
 
@@ -282,6 +293,16 @@ export class DevServerObserver {
       return lower.endsWith(".tsx") || lower.endsWith(".jsx") || lower.endsWith(".css") || lower.endsWith(".html");
     });
 
+    if (!this.manualBaseUrl && !this.autoDetect) {
+      this.cachedState = {
+        available: false, baseUrl: null, activeRoute, fullUrl: null, routes,
+        embeddable: false, embedBlockReason: null, authBlocked: false, detectedSource: "none",
+        buildStatus: hasUiSyntaxError ? "updating" : "ok", lastUpdatedFile: recentUiFile, lastUpdatedAt: 0,
+      };
+      return this.cachedState;
+    }
+    const revision = this.revision;
+
     // Avoid excessive probing (throttle to every 5s unless forced)
     if (!forceProbe && now - this.lastProbeAt < 5000) {
       const fullUrl = this.cachedState.baseUrl ? `${this.cachedState.baseUrl}${activeRoute}` : null;
@@ -301,6 +322,7 @@ export class DevServerObserver {
     if (this.manualBaseUrl) {
       const targetUrl = `${this.manualBaseUrl}${activeRoute}`;
       const probe = await probePreviewUrl(targetUrl);
+      if (revision !== this.revision) return this.cachedState;
       this.cachedState = {
         available: probe.reachable,
         baseUrl: this.manualBaseUrl,
@@ -323,10 +345,13 @@ export class DevServerObserver {
     for (const port of ports) {
       const candidateBase = `http://127.0.0.1:${port}`;
       const probe = await probePreviewUrl(candidateBase, 350);
+      if (revision !== this.revision) return this.cachedState;
       if (probe.reachable) {
         const targetUrl = `${candidateBase}${activeRoute}`;
         const routeProbe = activeRoute === "/" ? probe : await probePreviewUrl(targetUrl, 450);
+        if (revision !== this.revision) return this.cachedState;
         this.cachedState = {
+          autoDetect: true,
           available: true,
           baseUrl: candidateBase,
           activeRoute,
@@ -350,6 +375,7 @@ export class DevServerObserver {
       activeRoute,
       fullUrl: null,
       embeddable: false,
+      autoDetect: true,
       embedBlockReason: "No local dev server detected yet",
       authBlocked: false,
       detectedSource: "none",

@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import { internalPath } from "../projectPaths.js";
 import path from "node:path";
 
 export interface InitCommandOptions {
@@ -51,12 +52,12 @@ export async function runInitCommand(options: InitCommandOptions): Promise<InitC
     throw new Error(`Folder not found: ${targetDir}`);
   }
 
-  const configPath = path.join(targetDir, ".t3", "t3.json");
+  const configPath = internalPath(targetDir, ".t3/t3.json");
   const existing = readExistingConfig(configPath);
   const action = {
     id: "sideview",
     name: "Sideview Companion",
-    command: `npx sideview . --port ${options.port}`,
+    command: `sideview . --port ${options.port} --strict-port`,
     previewUrl: `http://localhost:${options.port}`,
     autoOpenPreview: true,
   };
@@ -80,7 +81,7 @@ export async function runInitCommand(options: InitCommandOptions): Promise<InitC
   const content = JSON.stringify(config, null, indent) + "\n";
 
   if (options.dryRun) {
-    console.log(`Dry run, nothing was written. ${configPath} would contain:\n\n${content}`);
+    console.log(`Dry run, nothing was written. Sideview action for ${configPath}\n\n${JSON.stringify(action, null, 2)}`);
     return result;
   }
   if (result.action === "unchanged") {

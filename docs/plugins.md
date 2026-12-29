@@ -114,7 +114,7 @@ If your app already produces OpenTelemetry traces, Sideview can show what really
 - Blocks and connections that handled real requests are marked **Observed live**, with their typical response time.
 - If a route becomes clearly faster or slower while you work, the **Speed** view shows the change.
 
-Sideview listens at `POST /v1/traces` on its own port. Traces stay in memory on your machine, at most the 200 latest, and are never forwarded.
+Start Sideview with `sideview . --traces` to enable `POST /v1/traces` on the printed port. The receiver is off by default. It keeps recent spans in memory. Derived route timings may be saved in `.sideview-cache/` unless you add `--no-cache`. Only send local development traces you are comfortable viewing in this browser.
 
 ### Node.js
 
@@ -195,5 +195,6 @@ curl -i -X POST http://localhost:4310/v1/traces -H 'Content-Type: application/js
 | --- | --- |
 | `200` | Sideview is ready. Check that your app sets the protocol: many SDKs, including Node.js, send protobuf by default. `OTEL_LOG_LEVEL=debug` shows export errors in Node.js |
 | `400` | The body is not valid JSON |
+| `403` | Restart Sideview with `--traces` and send from your local exporter |
 | `413` | The batch is larger than 512 KB. Lower `OTEL_BSP_MAX_EXPORT_BATCH_SIZE` |
 | `415` | The app sent protobuf. Set `OTEL_EXPORTER_OTLP_PROTOCOL=http/json` |
