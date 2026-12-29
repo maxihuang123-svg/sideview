@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { activityLines, agentBrief } from "../src/client/utils/activity.js";
+import { activityLines, agentRoster, changedFiles, openProblems } from "../src/client/utils/activity.js";
 import { CompanionEngine } from "../src/server/engine.js";
 import { AgentContextObserver } from "../src/server/observers/agentContext.js";
 import { recentActions, sessionActions } from "../src/server/observers/agentActions.js";
@@ -71,7 +71,9 @@ describe("a broad project overview", () => {
     const edit = repo.write("visits.csv", "3,4");
     const state = await engine.handleFileBatch([edit]);
     expect(state.projectActivity.map((item) => item.subject)).toEqual(["Visits", "Brief"]);
-    expect(activityLines(state)[0].note).toContain("Brief");
+    expect(changedFiles(state.projectActivity)).toMatchObject([
+      { name: "Visits", detail: "Spreadsheet, updated" }, { name: "Brief", detail: "Document, added" },
+    ]);
     fs.unlinkSync(edit.absolutePath);
     await engine.handleFileBatch([{ ...edit, kind: "delete", timestamp: Date.now() }]);
     expect(activityLines(engine.getState())[0].title).toBe("Removed “Visits”");
@@ -108,13 +110,36 @@ describe("tool categories from synthetic sessions", () => {
     const read = { source: "claude-code", task: "inspect", timestamp: now - 20_000, result: "requested" } as const;
     const search = { ...read, task: "research", timestamp: now } as const;
     const check = { source: "codex", task: "check", timestamp: now + 1_000, result: "error" } as const;
-    expect(agentBrief([search, read], now)).toEqual(["Claude Code asked to read a file, then to look up information."]);
-    expect(agentBrief([check, search, read], now)).toEqual([
-      "Codex reported a problem while trying to check the work.", "Claude Code asked to look up information.",
+    expect(agentRoster([read, search], now)).toMatchObject([{ name: "Claude Code", doing: "Looking up information", tone: "normal" }]);
+    expect(agentRoster([check, search, read], now)).toMatchObject([
+      { name: "Codex", doing: "Found a problem during a check", tone: "error" },
+      { name: "Claude Code", doing: "Looking up information" },
     ]);
-    expect(agentBrief([{ ...check, result: "ok" }, search], now)[0]).toBe("Codex reported a clean check.");
-    expect(agentBrief([check, search, read], now + 600_000)).toEqual([]);
-    expect(agentBrief([read], now)).toEqual([]);
+    expect(agentRoster([{ ...check, result: "ok" }, search], now)[0].doing).toBe("Checked the work without errors");
+    // An old request says nothing about the present
+    expect(agentRoster([search, read], now + 600_000)[0].doing).toBe("Last asked to look up information");
+    const state = {
+      projectActivity: [],
+      agentContext: { source: "none" as const, prompt: null, focusFiles: [], updatedAt: now, activity: [search] },
+    };
+    expect(activityLines(state, now)[0].title).toBe("Looking up information");
+    expect(activityLines(state, now + 600_000)[0].title).toBe("Last asked to look up information");
+    expect(agentRoster([], now)).toEqual([]);
+  });
+
+  it("asks for a person only while a check or build has no clean run since", () => {
+    const failed = { source: "codex", task: "check", timestamp: now, result: "error" } as const;
+    expect(openProblems([failed])).toEqual([
+      { title: "Codex’s check reported a problem", note: "No clean check has been reported since.", timestamp: now },
+    ]);
+    expect(openProblems([{ ...failed, result: "ok", timestamp: now + 1 }, failed])).toEqual([]);
+    // Another kind of success, another agent or a new request does not settle it
+    expect(openProblems([
+      { ...failed, task: "edit", result: "ok", timestamp: now + 1 },
+      { ...failed, source: "claude-code", result: "ok", timestamp: now + 2 },
+      { ...failed, result: "requested", timestamp: now + 3 }, failed,
+    ])).toHaveLength(1);
+    expect(openProblems([{ ...failed, task: "inspect" }])).toEqual([]);
   });
 
   it("distinguishes shell wrappers and direct commands from arbitrary trailing arguments", () => {

@@ -1,5 +1,5 @@
 import React from "react";
-import { ArrowDown, ArrowRight, Check, Folder, Link2 } from "lucide-react";
+import { ArrowRight } from "lucide-react";
 import type { DataModelEntity, DataModelState } from "../../shared/types";
 import { products, shopArtwork } from "../../shared/demoCatalog";
 
@@ -11,22 +11,16 @@ const illustration = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(
 
 function ProductExample() {
   return (
-    <div className="sample-catalog">
-      <div className="sample-caption">Example from the demo shop</div>
-      <div className="sample-product">
-        <div className="sample-picture"><img src={illustration} alt="" /></div>
-        <div className="sample-info">
-          <div className="sample-stock"><Check size={14} />{sample.inStock ? "In stock" : "Sold out"}</div>
-          <strong>{sample.title}</strong>
-          <span>${sample.price}</span>
-        </div>
-      </div>
-      <div className="sample-relation"><ArrowDown size={20} /> Belongs to</div>
-      <div className="sample-category">
-        <Folder size={22} />
-        <div><small>Category</small><strong>{sample.category} headphones</strong></div>
-      </div>
-    </div>
+    <figure className="sample">
+      <div className="sample-picture"><img src={illustration} alt="" /></div>
+      <dl>
+        <div><dt>Name</dt><dd>{sample.title}</dd></div>
+        <div><dt>Price</dt><dd>${sample.price}</dd></div>
+        <div><dt>Stock</dt><dd>{sample.inStock ? "In stock" : "Sold out"}</dd></div>
+        <div><dt>Category</dt><dd>{sample.category} headphones</dd></div>
+      </dl>
+      <figcaption>One product from the sample shop</figcaption>
+    </figure>
   );
 }
 
@@ -35,9 +29,10 @@ function fieldsOf(entity: DataModelEntity) {
 }
 
 /** Read-only summary of the detected records. App data is never queried. */
-export function InformationOverview({ model, demo, onDetails }: {
+export function InformationOverview({ model, demo, heading: Heading, onDetails }: {
   model: DataModelState;
   demo: boolean;
+  heading: "h2" | "h3";
   onDetails: () => void;
 }) {
   const important = [...model.entities].sort((a, b) => Number(b.recentlyChanged) - Number(a.recentlyChanged));
@@ -48,18 +43,19 @@ export function InformationOverview({ model, demo, onDetails }: {
         const fields = fieldsOf(entity);
         const related = entity.relations.map((r) => model.entities.find((e) => e.name === r.target)?.friendlyName ?? r.target);
         return (
-          <div key={entity.id} className="record-summary">
-            <div className="record-title">
-              <strong>{entity.friendlyName}</strong>{entity.recentlyChanged && <span>Changed</span>}
+          <article key={entity.id} className="record">
+            <div className="record-head">
+              <Heading>{entity.friendlyName}</Heading>
+              {entity.recentlyChanged && <span className="changed-mark">Changed</span>}
             </div>
-            {fields.length > 0 && <p>{fields.slice(0, 5).map((f) => f.friendlyName).join(" · ")}
+            {fields.length > 0 && <p>{fields.slice(0, 5).map((f) => f.friendlyName).join(", ")}
               {fields.length > 5 && " and " + (fields.length - 5) + " more"}</p>}
-            {related.length > 0 && <small><Link2 size={14} /> Linked to {related.slice(0, 3).join(", ")}</small>}
-          </div>
+            {related.length > 0 && <p className="record-links">Linked to {related.slice(0, 3).join(", ")}</p>}
+          </article>
         );
       })}
-      <button type="button" className="overview-link" onClick={onDetails}>
-        See all fields <ArrowRight size={14} />
+      <button type="button" className="btn" onClick={onDetails}>
+        See all fields <ArrowRight size={15} aria-hidden />
       </button>
     </section>
   );

@@ -4,10 +4,8 @@ import {
   Columns2,
   ExternalLink,
   LoaderCircle,
-  Lock,
   Monitor,
   RefreshCw,
-  ShieldAlert,
   Smartphone,
   Tablet,
 } from "lucide-react";
@@ -33,7 +31,7 @@ type ScaleMode = keyof typeof VIEWPORT_WIDTHS;
 
 const SCALE_OPTIONS: Array<{ mode: ScaleMode; label: string; hint: string; icon: typeof Monitor }> = [
   { mode: "desktop", label: "Desktop", hint: "Desktop width", icon: Monitor },
-  { mode: "tablet", label: "Tab", hint: "Tablet width", icon: Tablet },
+  { mode: "tablet", label: "Tablet", hint: "Tablet width", icon: Tablet },
   { mode: "narrow", label: "Fit", hint: "Fit to sidebar", icon: Smartphone },
 ];
 
@@ -182,11 +180,9 @@ export const LivePreviewView: React.FC<LivePreviewViewProps> = ({
     notice ?? (replaying && showIframe && !comparing ? "This is your app as it looks right now." : null);
 
   return (
-    <div className="preview-shell">
-      <div className="preview-bar">
+    <div className="preview-shell" data-empty={!showIframe && !comparing}>
+      {preview.available && <div className="preview-bar">
         <div className="preview-url-group">
-          <span className={`live-led ${preview.available ? "" : "off"}`} />
-          {preview.available ? (
             <select
               className="preview-route-select"
               aria-label="Preview route"
@@ -200,32 +196,29 @@ export const LivePreviewView: React.FC<LivePreviewViewProps> = ({
                 </option>
               ))}
             </select>
-          ) : (
-            <span className="preview-route-select">{preview.baseUrl || preview.autoDetect ? "App unavailable" : "Preview off"}</span>
-          )}
         </div>
 
         <div className="preview-controls">
           {comparing ? (
-            <button type="button" className="compare-btn" onClick={() => setCompareOpen(false)}>
-              Back to Live
+            <button type="button" className="btn compare-btn" onClick={() => setCompareOpen(false)}>
+              Back to live
             </button>
           ) : (
             <>
               {showIframe && (
-                <div className="scale-group">
+                <div className="choices scale-group" role="group" aria-label="Screen size">
                   {SCALE_OPTIONS.map(({ mode, label, hint, icon: Icon }) => (
                     <button
                       key={mode}
                       type="button"
-                      className={`scale-btn ${scaleMode === mode ? "active" : ""}`}
+                      className="choice"
                       title={hint}
                       aria-label={hint}
                       aria-pressed={scaleMode === mode}
                       onClick={() => setScaleMode(mode)}
                     >
-                      <Icon size={11} className="scale-icon" aria-hidden="true" />
-                      <span className="scale-label">{label}</span>
+                      <Icon size={15} aria-hidden />
+                      <span>{label}</span>
                     </button>
                   ))}
                 </div>
@@ -233,45 +226,44 @@ export const LivePreviewView: React.FC<LivePreviewViewProps> = ({
               {canCompare && (
                 <button
                   type="button"
-                  className="compare-btn"
+                  className="btn compare-btn"
                   title="Compare before and after"
                   aria-label={capturing ? "Capturing snapshot" : "Compare before and after"}
                   aria-busy={capturing}
                   disabled={capturing}
                   onClick={() => void startCompare()}
                 >
-                  {capturing ? <LoaderCircle size={11} className="spin" /> : <Columns2 size={11} />}
-                  <span className="compare-label">{capturing ? "Capturing…" : "Compare"}</span>
+                  {capturing ? <LoaderCircle size={15} className="spin" aria-hidden /> : <Columns2 size={15} aria-hidden />}
+                  <span className="compare-label">{capturing ? "Capturing" : "Compare"}</span>
                 </button>
               )}
               {showIframe && (
                 <button
                   type="button"
-                  className="open-ext-link"
+                  className="icon-btn"
                   title="Reload preview"
                   aria-label="Reload preview"
-                  style={{ background: "transparent", border: "none", cursor: "pointer" }}
                   onClick={() => setReloadNonce((n) => n + 1)}
                 >
-                  <RefreshCw size={12} />
+                  <RefreshCw size={15} aria-hidden />
                 </button>
               )}
             </>
           )}
           {preview.fullUrl && (
             <a
-              className="open-ext-link"
+              className="icon-btn"
               href={preview.fullUrl}
               target="_blank"
               rel="noreferrer"
               title="Open live app in browser"
               aria-label="Open live app in browser"
             >
-              <ExternalLink size={13} />
+              <ExternalLink size={15} aria-hidden />
             </a>
           )}
         </div>
-      </div>
+      </div>}
 
       {inlineNotice && (
         <div className="preview-notice" role="status" title={inlineNotice}>
@@ -288,26 +280,19 @@ export const LivePreviewView: React.FC<LivePreviewViewProps> = ({
         )}
 
         {preview.buildStatus === "updating" && showIframe && !comparing && (
-          <div className="preview-updating-pill">Updating interface…</div>
-        )}
-
-        {shortUpdatedFile && preview.buildStatus === "ok" && showIframe && !comparing && (
-          <div className="preview-file-chip">Live · {shortUpdatedFile}</div>
+          <div className="preview-updating-pill">Updating…</div>
         )}
 
         {preview.authBlocked ? (
           <div className="preview-fallback">
-            <div className="empty-ring">
-              <Lock size={19} />
-            </div>
             <div className="empty-title">This screen requires sign-in</div>
-            <div className="empty-sub">
+            <p className="empty-sub">
               {preview.embedBlockReason ?? "Your app asks people to sign in first"}. Sign in from your own browser to see it.
-            </div>
+            </p>
             {preview.fullUrl && (
-              <a className="fallback-btn" href={preview.fullUrl} target="_blank" rel="noreferrer">
-                Open live app
-                <ExternalLink size={13} />
+              <a className="btn" href={preview.fullUrl} target="_blank" rel="noreferrer">
+                Open the app
+                <ExternalLink size={15} aria-hidden />
               </a>
             )}
           </div>
@@ -335,53 +320,50 @@ export const LivePreviewView: React.FC<LivePreviewViewProps> = ({
           />
         ) : preview.available && !preview.embeddable && preview.fullUrl ? (
           <div className="preview-fallback">
-            <div className="empty-ring">
-              <ShieldAlert size={20} />
-            </div>
-            <div className="empty-title">App prevents embedded preview</div>
-            <div className="empty-sub">
-              {preview.embedBlockReason ?? "Your app's security headers block iframe embedding."} Sideview won't strip your security headers — open the live app directly instead.
-            </div>
-            <a className="fallback-btn" href={preview.fullUrl} target="_blank" rel="noreferrer">
-              Open live app
-              <ExternalLink size={13} />
+            <div className="empty-title">This app can’t be shown here</div>
+            <p className="empty-sub">
+              {preview.embedBlockReason ?? "Its security settings don’t allow it to appear inside another page."} Sideview leaves those settings alone. Open the app in your browser instead.
+            </p>
+            <a className="btn" href={preview.fullUrl} target="_blank" rel="noreferrer">
+              Open the app
+              <ExternalLink size={15} aria-hidden />
             </a>
           </div>
         ) : demo ? (
           <div className="preview-fallback">
-            <div className="empty-ring"><Monitor size={20} /></div>
             <div className="empty-title">No live app connected</div>
-            <div className="empty-sub">Outside apps stay disconnected during a simulation.
-              Choose Auto to keep following the work.</div>
+            <p className="empty-sub">Outside apps stay disconnected during a simulation.
+              Choose Overview to keep following the work.</p>
           </div>
         ) : (
           <div className="preview-fallback">
-            <div className="empty-ring">
-              <Monitor size={20} />
-            </div>
             <div className="empty-title">{preview.baseUrl || preview.autoDetect ? "Waiting for your app" : "Connect a running app"}</div>
-            <div className="empty-sub">
+            <p className="empty-sub">
               {preview.autoDetect
-                ? "Looking for a dev server on common local ports."
-                : "Start your app and enter its address. Sideview will open it here and follow screen changes."}
-            </div>
-            {invalidUrl && <p role="alert" className="settings-error">Use a local URL or HTTPS without credentials or a query.</p>}
+                ? "Looking for a running app on this computer."
+                : "Enter the address of an app you trust. Your browser will load it here and refresh it as you work."}
+            </p>
+            {invalidUrl && <p role="alert" className="form-error">Use a local address or an https address, without a password or a “?” part.</p>}
             <form className="manual-url-form" onSubmit={submitManualUrl}>
               <input
-                className="manual-url-input"
+                className="input"
                 aria-label="App URL"
                 type="url"
                 value={urlInput}
                 onChange={(e) => setUrlInput(e.target.value)}
                 placeholder="http://localhost:5173"
               />
-              <button type="submit" className="fallback-btn">
+              <button type="submit" className="btn">
                 Connect
               </button>
             </form>
           </div>
         )}
       </div>
+
+      {shortUpdatedFile && showIframe && !comparing && (
+        <p className="preview-updated">Last change: {shortUpdatedFile}</p>
+      )}
     </div>
   );
 };

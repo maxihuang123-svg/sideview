@@ -1,8 +1,8 @@
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { History, RotateCw, ShieldCheck, X } from "lucide-react";
+import { History, Pencil, Settings, X } from "lucide-react";
 import type { StoryMoment, ViewMode, VisualState } from "../../shared/types";
-import { formatRelative } from "../utils/relativeTime";
+import { useTimeRefresh, When } from "./When";
 
 interface HeaderProps {
   state: VisualState;
@@ -14,7 +14,16 @@ interface HeaderProps {
   onMilestonesOpenChange: (open: boolean) => void;
   replayMomentId: string | null;
   onReplay: (moment: StoryMoment) => void;
+  /** The view tabs. They sit beside the title on wide screens and below it in a sidebar. */
+  children: React.ReactNode;
 }
+
+const Mark = () => (
+  <svg className="sv-mark" viewBox="0 0 32 32" width={22} height={22} fill="none" aria-hidden>
+    <rect x="2" y="6" width="28" height="21" rx="5" stroke="currentColor" strokeWidth="2.4" />
+    <path d="M12 7v19m5-7 3-4 3 2 3-5" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" />
+  </svg>
+);
 
 export const Header: React.FC<HeaderProps> = ({
   state,
@@ -26,178 +35,153 @@ export const Header: React.FC<HeaderProps> = ({
   onMilestonesOpenChange,
   replayMomentId,
   onReplay,
+  children,
 }) => {
   const [editingGoal, setEditingGoal] = useState(false);
+  const [draft, setDraft] = useState("");
+  const cancelled = useRef(false);
+  const history = useRef<HTMLDivElement>(null);
+  useTimeRefresh(milestonesOpen);
   const replaying = replayMomentId !== null;
-  const [draft, setDraft] = useState(state.control.manualGoal ?? "");
+  // Keep the project identifiable while the activity headline changes on every save.
+  const title = state.demoStep ? "SoundShop" : replaying || state.agentContext.prompt ? state.headline : state.projectName;
 
-  const submitGoal = (e: React.FormEvent) => {
-    e.preventDefault();
+  const saveGoal = () => {
     setEditingGoal(false);
-    onSetGoal(draft.trim() ? draft.trim() : null);
+    if (!cancelled.current) onSetGoal(draft.trim() || null);
+    cancelled.current = true;
   };
 
-  // The short label takes over in very narrow sidebars
-  const badge = !connected
-    ? { text: "Reconnecting", short: "Offline", className: "sv-badge offline" }
-    : replaying
-      ? { text: "Replay", short: "Replay", className: "sv-badge replay" }
-      : state.control.pinned
-        ? { text: "Pinned", short: "Pinned", className: "sv-badge pinned" }
-        : state.control.autoFollow
-          ? { text: "Auto-following", short: "Auto", className: "sv-badge" }
-          : { text: "Manual view", short: "Manual", className: "sv-badge" };
+  // The list closes like any menu when someone clicks elsewhere
+  useEffect(() => {
+    if (!milestonesOpen) return;
+    const onPointerDown = (e: PointerEvent) => {
+      if (!history.current?.contains(e.target as Node)) onMilestonesOpenChange(false);
+    };
+    window.addEventListener("pointerdown", onPointerDown);
+    return () => window.removeEventListener("pointerdown", onPointerDown);
+  }, [milestonesOpen, onMilestonesOpenChange]);
+
+  const status = !connected ? "Reconnecting" : replaying ? "Looking back" : state.control.pinned ? "Pinned"
+    : state.control.autoFollow ? "Following live" : "Your chosen view";
+  const privacy = state.demoMode ? null
+    : state.activityOnly ? "Actions only" : state.agentContextEnabled ? "Sessions on" : "Sessions off";
 
   return (
     <header className="sv-header">
-      {!state.demoMode && (
-        <button type="button" className="privacy-status" data-enabled={state.agentContextEnabled}
-          onClick={onOpenSettings} title="Privacy and settings">
-          <ShieldCheck size={13} aria-hidden />
-          {state.activityOnly ? "Actions only" : state.agentContextEnabled ? "Sessions on" : "Sessions off"}
-          <span>·</span>
-          {state.translator.mode === "rules" ? "Offline rules" : state.translator.mode}
-        </button>
-      )}
-      <div className="sv-header-row">
-        <div className="sv-title-group">
-          <span className="sv-pulse" data-tone={state.tone} />
-          {editingGoal ? (
-            <form onSubmit={submitGoal} style={{ flex: 1 }}>
-              <input
-                className="sv-goal-input"
-                autoFocus
-                placeholder="What’s the goal? (Enter)"
-                value={draft}
-                onChange={(e) => setDraft(e.target.value)}
-                onBlur={() => {
-                  setEditingGoal(false);
-                  onSetGoal(draft.trim() ? draft.trim() : null);
-                }}
-              />
-            </form>
-          ) : (
-            <button
-              type="button"
-              className="sv-title-btn"
-              title={replaying || state.demoMode ? state.headline : "Set a goal for this project"}
-              disabled={replaying || state.demoMode}
-              onClick={() => {
-                setDraft(state.control.manualGoal ?? "");
-                setEditingGoal(true);
+      <div className="sv-title-group">
+        <Mark />
+        {editingGoal ? (
+          <form className="sv-goal-form" onSubmit={(e) => { e.preventDefault(); saveGoal(); }}>
+            <input
+              className="sv-goal-input"
+              autoFocus
+              aria-label="Project goal"
+              placeholder="What’s the goal?"
+              value={draft}
+              onChange={(e) => setDraft(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key !== "Escape") return;
+                cancelled.current = true;
+                setEditingGoal(false);
               }}
-            >
-              {state.demoStep ? "SoundShop" : state.activityDemo ? state.projectName : state.headline}
-            </button>
-          )}
-        </div>
-
-        <div className="sv-header-actions">
-          {state.moments.length > 0 && (
-            <button
-              type="button"
-              className={`sv-icon-btn ${milestonesOpen ? "active" : ""}`}
-              title="Recent story milestones"
-              aria-label="Recent story milestones"
-              aria-expanded={milestonesOpen}
-              onClick={() => onMilestonesOpenChange(!milestonesOpen)}
-            >
-              <History size={13} />
-            </button>
-          )}
-
-          <span className={badge.className} title={badge.text}>
-            <span className="sv-badge-long">{badge.text}</span>
-            <span className="sv-badge-short">{badge.short}</span>
-          </span>
-        </div>
+              onBlur={saveGoal}
+            />
+          </form>
+        ) : (
+          <button
+            type="button"
+            className="sv-title-btn"
+            title={replaying || state.demoMode ? title : "Set a goal for this project"}
+            disabled={replaying || state.demoMode}
+            onClick={() => {
+              cancelled.current = false;
+              setDraft(state.control.manualGoal ?? "");
+              setEditingGoal(true);
+            }}
+          >
+            <span>{title}</span>
+            {!replaying && !state.demoMode && <Pencil size={13} aria-hidden />}
+          </button>
+        )}
+        <span className="sv-badge" role="status" title={status} data-state={!connected ? "offline" : replaying ? "replay" : "live"}>
+          <span className="sr-only">{status}</span>
+        </span>
+        {state.demoMode && <span className="demo-tag">Simulated demo</span>}
       </div>
 
-      <div className="sv-caption-row">
-        <div className="sv-caption">
-          <AnimatePresence mode="wait">
+      {children}
+
+      <div className="sv-header-actions" ref={history}>
+        {state.moments.length > 0 && (
+          <button
+            type="button"
+            className="icon-btn"
+            title="Earlier moments"
+            aria-label="Earlier moments"
+            aria-expanded={milestonesOpen}
+            onClick={() => onMilestonesOpenChange(!milestonesOpen)}
+          >
+            <History size={17} aria-hidden />
+          </button>
+        )}
+        <button
+          type="button"
+          className="icon-btn privacy-status"
+          title="Privacy & settings (,)"
+          aria-label={privacy ? `${privacy}. Privacy & settings` : "Privacy & settings"}
+          aria-haspopup="dialog"
+          onClick={onOpenSettings}
+        >
+          <Settings size={17} aria-hidden />
+          {privacy && <span>{privacy}</span>}
+        </button>
+
+        <AnimatePresence>
+          {milestonesOpen && (
             <motion.div
-              key={state.caption}
-              initial={{ opacity: 0, y: 4 }}
+              className="moments-popover"
+              role="group"
+              aria-label="Earlier moments"
+              initial={{ opacity: 0, y: -4 }}
               animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -3 }}
-              transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
+              exit={{ opacity: 0, y: -4 }}
+              transition={{ duration: 0.16 }}
             >
-              {state.caption}
-            </motion.div>
-          </AnimatePresence>
-        </div>
-
-        {!replaying && state.git.isRepo && state.git.changedFiles > 0 && (
-          <span className="sv-git-mini" title={`${state.git.changedFiles} uncommitted files`}>
-            +{state.git.addedLines}
-            {state.git.deletedLines > 0 ? ` / -${state.git.deletedLines}` : ""}
-          </span>
-        )}
-      </div>
-
-      <AnimatePresence initial={false}>
-        {!replaying && state.retryHint && (
-          <motion.div
-            key="retry-hint"
-            className="retry-hint-wrap"
-            role="status"
-            initial={{ opacity: 0, height: 0 }}
-            animate={{ opacity: 1, height: "auto" }}
-            exit={{ opacity: 0, height: 0 }}
-            transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
-          >
-            <span className="retry-hint" title={state.retryHint.message}>
-              <RotateCw size={10} aria-hidden="true" />
-              <span className="retry-hint-text">{state.retryHint.message}</span>
-            </span>
-          </motion.div>
-        )}
-      </AnimatePresence>
-
-      <AnimatePresence>
-        {milestonesOpen && (
-          <motion.div
-            className="moments-popover"
-            initial={{ opacity: 0, y: -6 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -6 }}
-            transition={{ duration: 0.18 }}
-          >
-            <div className="moments-head">
-              <span>What happened so far</span>
-              <button
-                type="button"
-                className="code-peek-close"
-                onClick={() => onMilestonesOpenChange(false)}
-                aria-label="Close milestones"
-              >
-                <X size={13} />
-              </button>
-            </div>
-            <div className="moments-list">
-              {state.moments.slice(0, 7).map((m) => (
-                <button
-                  key={m.id}
-                  type="button"
-                  className={`moment-item ${m.id === replayMomentId ? "current" : ""}`}
-                  title={m.snapshot ? `Replay: ${m.summary}` : m.summary}
-                  aria-current={m.id === replayMomentId || undefined}
-                  onClick={() => {
-                    if (m.snapshot) onReplay(m);
-                    else onJumpMode(m.mode);
-                    onMilestonesOpenChange(false);
-                  }}
-                >
-                  <span className={`moment-dot ${m.kind}`} />
-                  <span className="moment-text">{m.summary}</span>
-                  <span className="moment-time">{formatRelative(m.timestamp)}</span>
+              <div className="moments-head">
+                <div>
+                  <h2>Earlier moments</h2>
+                  <p>Pick one to see how things looked then.</p>
+                </div>
+                <button type="button" className="icon-btn" aria-label="Close earlier moments"
+                  onClick={() => onMilestonesOpenChange(false)}>
+                  <X size={16} aria-hidden />
                 </button>
-              ))}
-            </div>
-          </motion.div>
-        )}
-      </AnimatePresence>
+              </div>
+              <div className="moments-list">
+                {state.moments.slice(0, 7).map((m) => (
+                  <button
+                    key={m.id}
+                    type="button"
+                    className="moment-item"
+                    data-kind={m.kind}
+                    title={m.summary}
+                    aria-current={m.id === replayMomentId || undefined}
+                    onClick={() => {
+                      if (m.snapshot) onReplay(m);
+                      else onJumpMode(m.mode);
+                      onMilestonesOpenChange(false);
+                    }}
+                  >
+                    <span className="moment-text">{m.summary}</span>
+                    <When className="moment-time" at={m.timestamp} />
+                  </button>
+                ))}
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
+      </div>
     </header>
   );
 };

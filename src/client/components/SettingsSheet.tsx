@@ -1,5 +1,5 @@
-import React, { useEffect, useState } from "react";
-import { Check, Copy, Cpu, ShieldCheck, X } from "lucide-react";
+import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Check, Copy, X } from "lucide-react";
 import type {
   AgentContextState,
   PreviewState,
@@ -103,6 +103,14 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
   const [contextError, setContextError] = useState(false);
   const [copiedT3, setCopiedT3] = useState(false);
 
+  // The native modal makes the background inert and restores focus on close.
+  const dialog = useRef<HTMLDialogElement>(null);
+  useLayoutEffect(() => {
+    const el = dialog.current!;
+    el.showModal();
+    return () => el.close();
+  }, []);
+
   useEffect(() => {
     if (demo || mode !== "ollama") return;
     let cancelled = false;
@@ -152,7 +160,7 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
   const handleSavePreview = async (e: React.FormEvent) => {
     e.preventDefault();
     const saved = await onSetPreviewUrl(previewInput.trim() || null);
-    setPreviewError(saved ? "" : "Use a local URL or HTTPS without credentials or a query.");
+    setPreviewError(saved ? "" : "Use a local address or an https address, without a password or a “?” part.");
   };
 
   const copyT3Config = async () => {
@@ -166,31 +174,48 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
   };
 
   return (
-    <div className="settings-backdrop" onClick={onClose}>
-      <div
-        className="settings-sheet"
-        role="dialog"
-        aria-label="Sideview settings"
-        onClick={(e) => e.stopPropagation()}
-      >
+    <dialog
+      ref={dialog}
+      className="settings-sheet"
+      aria-label="Sideview settings"
+      onKeyDown={(e) => {
+        // Some webviews move focus out to the host after the last control.
+        // Wrap at the two ends, leaving normal Tab order to the browser.
+        if (e.key !== "Tab" || e.ctrlKey || e.metaKey || e.altKey) return;
+        const controls = e.currentTarget.querySelectorAll<HTMLElement>(
+          "button:enabled, input:enabled, select:enabled, a[href]"
+        );
+        const first = controls[0];
+        const last = controls[controls.length - 1];
+        if (e.target === (e.shiftKey ? first : last)) {
+          e.preventDefault();
+          (e.shiftKey ? last : first).focus();
+        }
+      }}
+      onCancel={(e) => {
+        e.preventDefault();
+        onClose();
+      }}
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div className="settings-body">
         <div className="settings-head">
-          <div style={{ display: "flex", alignItems: "center", gap: 7 }}>
-            <ShieldCheck size={16} style={{ color: "#93c5fd" }} />
-            <span className="settings-title">Privacy & settings</span>
-          </div>
-          <button type="button" className="code-peek-close" onClick={onClose} aria-label="Close settings">
-            <X size={15} />
+          <h2>Privacy & settings</h2>
+          <button type="button" className="icon-btn" onClick={onClose} aria-label="Close settings">
+            <X size={17} aria-hidden />
           </button>
         </div>
 
         <section className="settings-section" aria-label="Session access">
           <div className="privacy-row">
-            <strong>Agent sessions</strong>
-            <span role="status" data-enabled={contextEnabled}>{activityOnly ? "Actions only" : contextEnabled ? "On" : "Off"}</span>
+            <h3>Agent sessions</h3>
+            <span role="status">{activityOnly ? "Actions only" : contextEnabled ? "On" : "Off"}</span>
           </div>
           {demo ? (
-            <p className="settings-hint">Simulated demo. This example runs on this computer using temporary files,
-              sample data and offline rules. Session access and external services are disabled.</p>
+            <p className="settings-hint">Simulated demo. This example uses sample data and offline rules.
+              Session access and external services are disabled.</p>
           ) : contextEnabled ? (
             <>
               {activityOnly ? (
@@ -200,11 +225,11 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
                 <p className="settings-hint">Sideview can read recent Claude Code, Codex, OpenCode and Cursor files
                   and Git goals. Actions, prompts and file hints may appear here. Current source: {contextSource}.</p>
               )}
-              <button type="button" className="settings-secondary-btn full"
+              <button type="button" className="btn"
                 onClick={async () => setContextError(!await onDisableContext())}>
                 Turn off sessions and clear replay
               </button>
-              {contextError && <p role="alert" className="settings-error">Could not stop access. Retry or stop Sideview in your terminal.</p>}
+              {contextError && <p role="alert" className="form-error">Could not stop access. Retry or stop Sideview in your terminal.</p>}
             </>
           ) : (
             <p className="settings-hint">No session logs or prompts are read. You can type a goal in the title.
@@ -223,13 +248,16 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
 
         {!demo && <>
         <form className="settings-section" onSubmit={handleSaveTranslator}>
-          <div className="privacy-row"><strong>Translator</strong><span>Using {translator.mode}</span></div>
-          <div className="settings-tabs" role="group" aria-label="Translator">
+          <div className="privacy-row"><h3>Translator</h3>
+            <span>Using {PROVIDER_TABS.find((tab) => tab.mode === translator.mode)?.label}</span>
+          </div>
+          <p className="settings-hint">Turns file and code names into everyday words.</p>
+          <div className="choices settings-tabs" role="group" aria-label="Translator">
             {PROVIDER_TABS.map((tab) => (
               <button
                 key={tab.mode}
                 type="button"
-                className={`settings-tab ${mode === tab.mode ? "active" : ""}`}
+                className="choice settings-tab"
                 aria-pressed={mode === tab.mode}
                 onClick={() => {
                   setMode(tab.mode);
@@ -244,7 +272,7 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
 
           {mode === "rules" && (
             <p className="settings-hint">
-              Offline. Saving Rules stops model requests and clears stored API keys for this run.
+              Rules work offline. Saving them stops model requests and clears API keys stored for this run.
             </p>
           )}
 
@@ -256,7 +284,7 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
           {mode === "ollama" && (
             <div className="settings-fields">
               <input
-                className="settings-input"
+                className="input"
                 aria-label="Ollama address"
                 value={ollamaHost}
                 onChange={(e) => setOllamaHost(e.target.value)}
@@ -264,7 +292,7 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
               />
               {ollamaModels.length > 0 ? (
                 <select
-                  className="settings-input"
+                  className="input"
                   aria-label="Ollama model"
                   value={ollamaModel}
                   onChange={(e) => setOllamaModel(e.target.value)}
@@ -277,27 +305,27 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
                 </select>
               ) : (
                 <input
-                  className="settings-input"
+                  className="input"
                   aria-label="Ollama model"
                   value={ollamaModel}
                   onChange={(e) => setOllamaModel(e.target.value)}
                   placeholder="Model name (e.g. qwen2.5:3b)"
                 />
               )}
-              <div className="settings-hint">
+              <p className="settings-hint">
                 {ollamaReachable === true
                   ? `Found ${ollamaModels.length} local Ollama model${ollamaModels.length === 1 ? "" : "s"}.`
                   : ollamaReachable === false
-                    ? "Ollama not detected on this port yet — start Ollama or enter a model name."
+                    ? "Ollama isn’t answering at this address. Start it or enter a model name."
                     : "Checking local Ollama…"}
-              </div>
+              </p>
             </div>
           )}
 
           {isCloudProvider(mode) && (
             <div className="settings-fields">
               <input
-                className="settings-input"
+                className="input"
                 type="password"
                 autoComplete="off"
                 spellCheck={false}
@@ -311,7 +339,7 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
                 }
               />
               <input
-                className="settings-input"
+                className="input"
                 spellCheck={false}
                 aria-label="Model name"
                 value={models[mode]}
@@ -320,7 +348,7 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
               />
               {mode === "openai" && (
                 <input
-                  className="settings-input"
+                  className="input"
                   spellCheck={false}
                   aria-label="API base URL"
                   value={apiBaseUrl}
@@ -334,40 +362,38 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
             </div>
           )}
 
-          {error && <p role="alert" className="settings-error">{error}</p>}
-          <button type="submit" className="settings-save-btn">
+          {error && <p role="alert" className="form-error">{error}</p>}
+          <button type="submit" className="btn primary">
             {savedNotice ? (
               <>
-                <Check size={13} /> Applied
+                <Check size={15} aria-hidden /> Saved
               </>
             ) : (
-              <>
-                <Cpu size={13} /> Save translator
-              </>
+              "Save translator"
             )}
           </button>
         </form>
 
         <form className="settings-section" onSubmit={handleSavePreview}>
-          <div className="privacy-row"><strong>Live preview</strong>
-            <span>{preview.autoDetect ? "Discovery on" : preview.baseUrl ? "URL set" : "Off"}</span>
+          <div className="privacy-row"><h3>App preview</h3>
+            <span>{preview.autoDetect ? "Finding apps" : preview.baseUrl ? "Address set" : "Off"}</span>
           </div>
           <p className="settings-hint">The browser loads the app and its resources. Only connect an app you trust.</p>
-          <div style={{ display: "flex", gap: 6 }}>
+          <div className="input-row">
             <input
-              className="settings-input"
+              className="input"
               aria-label="Live app URL"
               value={previewInput}
               onChange={(e) => setPreviewInput(e.target.value)}
               placeholder="http://localhost:5173"
             />
-            <button type="submit" className="settings-secondary-btn">
-              Set
+            <button type="submit" className="btn">
+              Connect
             </button>
           </div>
-          {previewError && <p role="alert" className="settings-error">{previewError}</p>}
+          {previewError && <p role="alert" className="form-error">{previewError}</p>}
           {(preview.autoDetect || preview.baseUrl) && (
-            <button type="button" className="settings-secondary-btn full" onClick={async () => {
+            <button type="button" className="btn" onClick={async () => {
               if (await onSetPreviewUrl(null)) {
                 setPreviewInput("");
                 setPreviewError("");
@@ -378,13 +404,14 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
         </>}
 
         <div className="settings-section">
-          <div className="settings-label">T3 Code one-click sidebar action</div>
-          <button type="button" className="settings-secondary-btn full" onClick={() => void copyT3Config()}>
-            {copiedT3 ? <Check size={13} /> : <Copy size={13} />}
-            <span>{copiedT3 ? "Copied .t3/t3.json snippet!" : "Copy .t3/t3.json action snippet"}</span>
+          <h3>T3 Code sidebar</h3>
+          <p className="settings-hint">Adds a button that opens Sideview beside your agent. Paste this into <code>.t3/t3.json</code>.</p>
+          <button type="button" className="btn" onClick={() => void copyT3Config()}>
+            {copiedT3 ? <Check size={15} aria-hidden /> : <Copy size={15} aria-hidden />}
+            {copiedT3 ? "Copied" : "Copy T3 Code settings"}
           </button>
         </div>
       </div>
-    </div>
+    </dialog>
   );
 };

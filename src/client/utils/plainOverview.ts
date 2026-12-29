@@ -40,7 +40,7 @@ export const scenes = [
     title: "How long is the wait?",
     body: "In this simulation, shoppers wait 114 milliseconds less for results. Sideview uses your own measurements when you work on a real project.",
     progress: "Compare the wait time",
-    next: "Run again",
+    next: "Start again",
     caption: "Five simulated runs show how search time changed.",
   },
 ];
@@ -108,20 +108,28 @@ function describe(node: BlueprintNode, demo: boolean): [string, string] {
   return [topic(node.label), roles[node.kind]];
 }
 
-/** Preserve the actual graph. Give the same parts everyday names in Auto. */
-export function plainMap(source: BlueprintState, demo: boolean): BlueprintState {
+// Only the disposable Open Day simulation has this known context.
+const openDay: Record<string, [string, string]> = {
+  "src/pages/Registration.tsx": ["Registration screen", "A visitor asks to reserve a seat."],
+  "src/server/places.ts": ["Booking request", "The app looks up the number of guests and seats."],
+  "src/server/checkAvailability.ts": ["Check availability", "The booking rule decides whether to accept another guest."],
+};
+
+/** Preserve the actual graph. Give the same parts everyday names in Overview. */
+export function plainMap(source: BlueprintState, demo: boolean, activityDemo = false): BlueprintState {
   return {
     ...source,
     nodes: source.nodes.map((node) => {
-      const [label, role] = describe(node, demo);
+      const sample = activityDemo && Object.hasOwn(openDay, node.filePath) ? openDay[node.filePath] : undefined;
+      const [label, role] = sample ?? describe(node, demo);
       let subtitle = role;
-      if (!demo && !node.memberCount) {
+      if (!demo && !sample && !node.memberCount) {
         const usedBy = source.edges.find((edge) => edge.to === node.id && edge.evidence !== "inferred");
         const parent = usedBy && source.nodes.find((part) => part.id === usedBy.from);
         if (parent) {
           const caller = describe(parent, false)[0];
           if (node.kind === "api") subtitle = "Handles requests from “" + caller + "”";
-          if (node.kind === "logic") subtitle = "Helps “" + caller + "” carry out its work";
+          if (node.kind === "logic") subtitle = "Used by “" + caller + "”";
           if (node.kind === "db") subtitle = "Stores information used by “" + caller + "”";
           if (node.kind === "style") subtitle = "Controls how “" + caller + "” looks";
         }
@@ -150,11 +158,17 @@ function recentChanges(blueprint: BlueprintState): BlueprintNode[] {
   ).sort((a, b) => b.lastChangedAt - a.lastChangedAt);
 }
 
+export interface ScreenCheck {
+  screen: string;
+  possible: boolean;
+  reason: string;
+}
+
 /** Work backwards from the last edit to a visible part of the app.
  * A longer, detected path is more useful than a guessed shortcut. Only
  * suggest a check, never claim that a save made it to the running app.
  */
-export function screenToCheck(blueprint: BlueprintState) {
+export function screenToCheck(blueprint: BlueprintState): ScreenCheck | null {
   const change = recentChanges(blueprint)[0];
   if (!change || change.kind === "ui" || change.memberCount || blueprint.hasSyntaxError) return null;
   const nodes = new Map(blueprint.nodes.map((node) => [node.id, node]));
@@ -216,13 +230,15 @@ export function activityText({ mode, caption, blueprint, dataModel, demoIndex }:
 }
 
 export function plainState(state: VisualState, step = state.demoStep?.index): VisualState {
+  const isOpenDay = Boolean(state.activityDemo);
   const caption = state.translator.mode === "rules" ? activityText({
     ...state, mode: state.activeMode, demoIndex: step,
   }) : state.caption;
   return {
     ...state,
-    caption,
-    blueprint: state.translator.mode === "rules" ? plainMap(state.blueprint, Boolean(state.demoStep)) : state.blueprint,
+    caption: isOpenDay && state.activeMode === "blueprint"
+      ? "Follow a booking from the registration screen to the seat check." : caption,
+    blueprint: state.translator.mode === "rules" ? plainMap(state.blueprint, Boolean(state.demoStep), isOpenDay) : state.blueprint,
     moments: state.moments.map((moment) => moment.snapshot && state.translator.mode === "rules"
       ? { ...moment, summary: activityText(moment.snapshot) } : moment),
   };

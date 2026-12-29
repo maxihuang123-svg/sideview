@@ -46,6 +46,7 @@ const TIP_GAP = 3;
 const FIRST_LANE = 10;
 const LANE_STEP = 5;
 const EDGE_TOLERANCE = 2;
+const MIN_PORT_DISTANCE = 20;
 
 const centerX = (r: CardRect) => r.left + r.width / 2;
 const centerY = (r: CardRect) => r.top + r.height / 2;
@@ -81,6 +82,25 @@ function portPoint(rect: CardRect, port: Port, gap: number) {
       return { x: rect.left - gap, y: rect.top + rect.height * port.at };
     case "right":
       return { x: rect.left + rect.width + gap, y: rect.top + rect.height * port.at };
+  }
+}
+
+/** Lines a port of the wider card up with a single port opposite, so the link drops straight down. */
+function straighten(planned: PlannedEdge[], groups: Map<string, Port[]>) {
+  const groupOf = (id: string, port: Port) => groups.get(`${port.side}:${id}`)!;
+  for (const { edge, from, to, fromRow, toRow, rail, fromPort, toPort } of planned) {
+    if (rail || fromRow === toRow) continue;
+    const fromWider = from.width >= to.width;
+    const [wide, port, group] = fromWider ? [from, fromPort, groupOf(edge.from, fromPort)] : [to, toPort, groupOf(edge.to, toPort)];
+    const [narrow, other, opposite] = fromWider ? [to, toPort, groupOf(edge.to, toPort)] : [from, fromPort, groupOf(edge.from, fromPort)];
+    if (opposite.length !== 1) continue;
+    const at = (narrow.left + narrow.width * other.at - wide.left) / wide.width;
+    // Neighbours on the same side keep their order and some distance
+    const i = group.indexOf(port);
+    const gap = MIN_PORT_DISTANCE / wide.width;
+    const min = i > 0 ? group[i - 1].at + gap : 0.08;
+    const max = i < group.length - 1 ? group[i + 1].at - gap : 0.92;
+    if (at >= min && at <= max) port.at = at;
   }
 }
 
@@ -182,6 +202,7 @@ export function routeEdges(
     addPort(p.edge.to, p.toPort);
   }
   for (const group of portGroups.values()) spreadPorts(group);
+  straighten(planned, portGroups);
 
   // Shorter rails take the inner lane; overlapping ones move outward
   const laneCount: Record<RailSide, number> = { left: 0, right: 0 };

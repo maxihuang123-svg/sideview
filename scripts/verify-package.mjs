@@ -108,29 +108,48 @@ async function serve(args, check, activityOnly = false) {
 }
 
 async function checkActivityDemo(url, state) {
-  assert.equal(state.demoMode, true);
-  assert.equal(state.preview.baseUrl, null);
-  assert.equal(state.activityDemo.step, 1);
+  const offline = url.startsWith("file:");
+  if (!offline) {
+    assert.equal(state.demoMode, true);
+    assert.equal(state.preview.baseUrl, null);
+    assert.equal(state.activityDemo.step, 1);
+  }
   const browser = await chromium.launch({ executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH, headless: true });
   try {
-    const page = await browser.newPage({ viewport: { width: 420, height: 820 } });
+    const page = await browser.newPage({ offline, viewport: { width: offline ? 320 : 420, height: 820 } });
     page.setDefaultTimeout(7500);
     const errors = [];
     page.on("pageerror", (e) => errors.push(e.message));
+    if (offline) page.on("console", (msg) => {
+      if (msg.type() === "error") errors.push(msg.text());
+    });
     await page.route("**/*", (request) => {
-      if (new URL(request.request().url()).origin === url) return request.continue();
+      const target = request.request().url();
+      if (offline ? target === url : new URL(target).origin === url) return request.continue();
       errors.push("Unexpected external request");
       return request.abort();
     });
     await page.goto(url);
     const feed = page.getByRole("complementary", { name: "Activity overview" });
-    await feed.getByText("Simulated demo").waitFor();
+    const controls = page.getByRole("region", { name: "Demo controls" });
+    await page.getByText("Simulated demo", { exact: true }).waitFor();
     await feed.getByRole("heading", { name: "Updated “Visitor guide”" }).waitFor();
     for (const title of ["Updated “Room capacity”", "Updated the availability check", "A check needs attention", "The check finished cleanly"]) {
-      await feed.getByRole("button", { name: "Next update" }).click();
+      await controls.getByRole("button", { name: "Next update" }).click();
       await feed.getByRole("heading", { name: title }).waitFor();
+      if (offline && title === "Updated the availability check") {
+        await page.getByRole("button", { name: /Registration screen/ }).click();
+        await page.getByRole("button", { name: "View code" }).click();
+        await page.locator(".code-peek code", { hasText: "function Registration" }).waitFor();
+        await page.getByRole("button", { name: "Close details" }).click();
+        for (const name of ["Map", "Preview", "Overview"]) {
+          const tab = page.getByRole("button", { name, exact: true });
+          await tab.click();
+          await page.getByRole("button", { name, exact: true, pressed: true }).waitFor();
+        }
+      }
     }
-    await feed.getByRole("button", { name: "Start again" }).click();
+    await controls.getByRole("button", { name: "Start again" }).click();
     await feed.getByRole("heading", { name: "Updated “Visitor guide”" }).waitFor();
     assert.deepEqual(errors, []);
   } finally {
@@ -163,7 +182,7 @@ async function checkShop(url, state) {
     await page.getByText("Search results", { exact: true }).click();
     await button("View code");
     await page.locator(".code-peek code", { hasText: "rankProducts" }).waitFor();
-    await button("Close code details");
+    await button("Close details");
     await next("Try the shop");
     const shop = page.frameLocator(".preview-iframe");
     await shop.getByText("3 results").waitFor();
@@ -173,7 +192,7 @@ async function checkShop(url, state) {
     await page.getByText("Suggestions", { exact: true }).first().waitFor();
     await next("Compare times");
     await page.locator(".speed-big", { hasText: "34 ms" }).waitFor();
-    await button("Run demo again");
+    await button("Start again");
     await page.getByRole("heading", { name: "Find headphones in stock" }).waitFor();
     assert.deepEqual(errors, []);
   } finally {
@@ -187,7 +206,7 @@ try {
     fs.mkdirSync(path.dirname(path.join(base, file)), { recursive: true });
     fs.writeFileSync(path.join(base, file), data);
   };
-  write(consumer, "package.json", '{"name":"example-consumer","private":true}');
+  write(consumer, "package.json", '{"name":"example-consumer","private":true,"type":"module"}');
   write(project, "package.json", '{"name":"example-shop","private":true}');
   write(project, "src/search.ts", "export function search() { return 'sample'; }");
   write(project, ".cursor/plan.md", "Synthetic session marker");
@@ -259,7 +278,25 @@ syncBuiltinESMExports();`);
   await serve(["--demo", "--agent-activity", "--git", "--traces", "--auto-preview"], checkActivityDemo);
   await serve(["--demo", "activity"], async (_url, state) => assert.equal(state.activityDemo.step, 1));
   await serve(["--demo", "shop", "--agent-context", "--git", "--traces", "--auto-preview"], checkShop);
-  console.log("Passed CLI, doctor, init dry run, file watching, session controls and both demos in headless Chromium.");
+
+  // Exercise the source-only exporter against the actual installed bundle.
+  fs.cpSync(path.join(installed, "dist"), path.join(consumer, "dist"), { recursive: true });
+  fs.copyFileSync(path.join(installed, "LICENSE"), path.join(consumer, "LICENSE"));
+  for (const script of ["export-demo.mjs", "demo-playback.js"]) {
+    write(consumer, "scripts/" + script, fs.readFileSync(path.join(root, "scripts", script)));
+  }
+  const offline = path.join(consumer, "artifacts", "sideview-open-day.html");
+  function exportDemo() {
+    execFileSync(process.execPath, ["--import", pathToFileURL(guard).href, "scripts/export-demo.mjs"], options);
+    assert(!fs.existsSync(log), "Session storage was accessed during export");
+    const html = fs.readFileSync(offline, "utf8");
+    assert(!html.includes("Synthetic session marker"));
+    assert(html.includes("connect-src 'none'") && html.includes("Sideview browser dependencies"));
+    return html;
+  }
+  assert(exportDemo() === exportDemo(), "The same build should produce the same offline demo");
+  await checkActivityDemo(pathToFileURL(offline).href);
+  console.log("Passed CLI, doctor, init dry run, file watching, session controls, both demos and the offline HTML export.");
 } finally {
   if (path.dirname(sandbox) === temp && path.basename(sandbox).startsWith("sideview-consumer-")) {
     fs.rmSync(sandbox, { recursive: true, force: true, maxRetries: 3 });

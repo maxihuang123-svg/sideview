@@ -8,6 +8,7 @@ import type {
   HeaderTone,
   NodeKind,
   NodeStatus,
+  PreviewState,
   SpeedState,
   TranslatorConfigUpdate,
   TranslatorProvider,
@@ -36,6 +37,7 @@ export interface TranslationInput {
   hasRecentEdits: boolean;
   /** One line about the project, shown while nothing is going on. */
   summary: string | null;
+  preview: PreviewState;
   speed: SpeedState;
   dataModel?: DataModelState;
 }
@@ -184,6 +186,17 @@ function describeCalmDrawing(
   }
   const files = new Set(friendlyNodes.map((n) => n.filePath)).size;
   return { caption: `Showing ${countOf(files, "file")} in this project`, tone: "idle" };
+}
+
+/** A viewer can choose Live before connecting an app. Only the local preview
+ * observer knows whether the page can actually be displayed. */
+function previewNotice(preview: PreviewState): string | null {
+  if (!preview.available) {
+    if (preview.baseUrl) return "Waiting for the app to respond.";
+    return preview.autoDetect ? "Looking for a running app." : "Live preview is off.";
+  }
+  if (preview.authBlocked) return "This page requires sign-in.";
+  return preview.embeddable ? null : "This page can’t be shown inside Sideview.";
 }
 
 function buildDeterministicCaption(
@@ -479,11 +492,12 @@ export class PlainEnglishTranslator {
     });
 
     const { caption: fallbackCaption, tone } = buildDeterministicCaption(params, nodes);
+    const notice = params.activeMode === "preview" ? previewNotice(params.preview) : null;
 
     return {
       headline: (!params.agentContext.prompt && !isIdle && ai?.headline?.trim().slice(0, 44)) || deriveHeadline(params),
-      caption: aiCaption?.trim().slice(0, 96) || fallbackCaption,
-      tone,
+      caption: notice || aiCaption?.trim().slice(0, 96) || fallbackCaption,
+      tone: notice ? "idle" : tone,
       nodes,
     };
   }

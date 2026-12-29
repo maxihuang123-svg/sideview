@@ -1,5 +1,16 @@
 # Sideview changes
 
+## 0.8.0
+
+- **Overview** starts with the latest activity. See each agent’s last reported step, check for problems and expand earlier activity when you need it.
+- **Map** and **Preview** replace the Blueprint and Live labels. The new tabs, shared demo controls and privacy panel work in a narrow sidebar and on desktop. The interface follows your system’s light or dark appearance.
+- **Preview** distinguishes a disconnected app, a pending connection, sign-in and blocked embedding. No additional services or session access are enabled.
+- **Try the offline demo.** [Download Open Day](https://github.com/maxihuang123-svg/sideview/releases/download/v0.8.0/sideview-open-day.html) or run `npm run demo:html` from source to make a single interactive HTML file. It includes the synthetic project, the viewer and license notices.
+
+### Upgrading from 0.7.0
+
+The CLI flags and privacy defaults are unchanged. The old **Auto** view is now **Overview**. Install the [0.8.0 package](https://github.com/maxihuang123-svg/sideview/releases/download/v0.8.0/sideview-0.8.0.tgz), restart Sideview and refresh any open dashboards.
+
 ## 0.7.0
 
 - **See what changed across a project.** The new activity overview covers writing, spreadsheets, design, analysis and software. The optional `--agent-activity` mode groups recent Codex and Claude Code tool requests into plain-language actions and separates results from requests. Prompt text and raw commands stay out of this mode’s dashboard.

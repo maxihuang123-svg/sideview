@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { AnimatePresence, motion } from "motion/react";
-import { Cpu, Database, Globe, Layout, Palette, Plus, Sparkles, X, Zap } from "lucide-react";
+import { AnimatePresence, motion, useReducedMotion } from "motion/react";
+import { AppWindow, ArrowLeftRight, Database, Globe, Palette, Workflow, X, type LucideIcon } from "lucide-react";
 import type {
   BlueprintNode,
   BlueprintScope,
@@ -8,13 +8,11 @@ import type {
   NodeKind,
   NodeSnippetResponse,
 } from "../../shared/types";
-import { screenToCheck } from "../utils/plainOverview";
 import { routeEdges, type CardRect, type EdgeHeading, type RoutedEdge } from "../utils/routeEdges";
 
 interface BlueprintViewProps {
   blueprint: BlueprintState;
   plain?: boolean;
-  demo?: boolean;
   /** Switches between the areas of the whole project and the files being worked on; left out while replaying */
   onSetScope?: (scope: BlueprintScope) => void;
   /** Any change to this value closes Code Peek (used for Escape and replay steps) */
@@ -38,8 +36,8 @@ const LAYER_GROUPS: Array<{ key: string; kinds: NodeKind[] }> = [
 ];
 
 const SCOPES: Array<{ scope: BlueprintScope; label: string; title: string }> = [
-  { scope: "overview", label: "Overview", title: "The main areas of the whole project" },
-  { scope: "active", label: "Active files", title: "The files around the latest changes" },
+  { scope: "overview", label: "Whole project", title: "The main areas of the whole project" },
+  { scope: "active", label: "Recent work", title: "The files around the latest changes" },
 ];
 
 /** Smaller projects fit on one drawing, so there is nothing to switch between. */
@@ -72,15 +70,16 @@ function splitPath(filePath: string): { folder: string; name: string } {
   return { folder: parts.slice(-2).join("/"), name };
 }
 
-const EDGE_TONES = {
-  observed: { stroke: "#2dd4bf", accent: "#2dd4bf", pulse: "#99f6e4", width: 1.9 },
-  active: { stroke: "rgba(96, 165, 250, 0.78)", accent: "#60a5fa", pulse: "#bfdbfe", width: 1.85 },
-  calm: { stroke: "rgba(52, 211, 153, 0.45)", accent: "#34d399", pulse: "#a7f3d0", width: 1.5 },
+const KIND_ICONS: Record<NodeKind, LucideIcon> = {
+  ui: AppWindow, style: Palette, api: ArrowLeftRight, logic: Workflow, db: Database, external: Globe,
 };
 
-function edgeTone(edge: RoutedEdge) {
-  if (edge.evidence === "observed") return EDGE_TONES.observed;
-  return edge.active ? EDGE_TONES.active : EDGE_TONES.calm;
+/** Calm parts need no label. Only something new, changed or in progress is worth a word. */
+function statusLabel(node: BlueprintNode): string {
+  if (node.status === "building") return node.diffStatus === "added" ? "Added" : "Changed";
+  if (node.status === "updating") return "Editing";
+  if (node.status === "reading") return "In focus";
+  return node.diffStatus === "added" ? "New" : "";
 }
 
 function arrowPath({ x, y }: { x: number; y: number }, heading: EdgeHeading): string {
@@ -113,28 +112,9 @@ function formatLatency(ms: number): string {
   return `${ms < 10 ? Math.round(ms * 10) / 10 : Math.round(ms)} ms`;
 }
 
-function renderKindIcon(kind: NodeKind) {
-  switch (kind) {
-    case "ui":
-      return <Layout size={16} strokeWidth={1.9} />;
-    case "api":
-      return <Zap size={16} strokeWidth={1.9} />;
-    case "db":
-      return <Database size={16} strokeWidth={1.9} />;
-    case "style":
-      return <Palette size={16} strokeWidth={1.9} />;
-    case "external":
-      return <Globe size={16} strokeWidth={1.9} />;
-    case "logic":
-    default:
-      return <Cpu size={16} strokeWidth={1.9} />;
-  }
-}
-
 export const BlueprintView: React.FC<BlueprintViewProps> = ({
   blueprint,
   plain = false,
-  demo = false,
   onSetScope,
   resetSelectionKey,
   onPeekChange,
@@ -147,8 +127,10 @@ export const BlueprintView: React.FC<BlueprintViewProps> = ({
   const [snippet, setSnippet] = useState<NodeSnippetResponse | null>(null);
   const [loadingSnippet, setLoadingSnippet] = useState(false);
 
+  const reduceMotion = useReducedMotion();
   const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLDivElement | null>(null);
+  const peekRef = useRef<HTMLDivElement | null>(null);
   const nodeEls = useRef<Map<string, HTMLButtonElement>>(new Map());
   const [svgSize, setSvgSize] = useState({ width: 340, height: 320 });
   const [edgePaths, setEdgePaths] = useState<RoutedEdge[]>([]);
@@ -216,11 +198,9 @@ export const BlueprintView: React.FC<BlueprintViewProps> = ({
       if (!rowOf.has(id)) nodeEls.current.delete(id);
     }
 
-    // Free space beside the cards: the centred canvas margin plus the view's own padding
-    const viewPadding = container.parentElement
-      ? parseFloat(getComputedStyle(container.parentElement).paddingLeft) || 0
-      : 0;
-    const gutter = (container.clientWidth - canvas.offsetWidth) / 2 + viewPadding;
+    // Free space beside the cards, up to the edge of the surface they sit on
+    const surface = container.closest(".sv-stage") ?? container;
+    const gutter = canvas.getBoundingClientRect().left - surface.getBoundingClientRect().left;
 
     setSvgSize({
       width: Math.max(1, canvas.offsetWidth),
@@ -267,6 +247,26 @@ export const BlueprintView: React.FC<BlueprintViewProps> = ({
     };
   }, [peekFile]);
 
+  // Keep the selected part clear of the details, including when a sidebar resizes.
+  useLayoutEffect(() => {
+    const card = selectedId ? nodeEls.current.get(selectedId) : undefined;
+    const panel = peekRef.current;
+    if (!card || !panel) return;
+    const observer = new ResizeObserver(() => {
+      let scroller = card.parentElement;
+      while (scroller && getComputedStyle(scroller).overflowY !== "auto") scroller = scroller.parentElement;
+      if (!scroller) return;
+      const rect = card.getBoundingClientRect();
+      const covered = rect.bottom + 16 - panel.getBoundingClientRect().top;
+      const above = rect.top - scroller.getBoundingClientRect().top - 8;
+      const delta = above < 0 ? above : Math.min(above, Math.max(0, covered));
+      if (Math.abs(delta) > 1) scroller.scrollBy({ top: delta, behavior: reduceMotion ? "auto" : "smooth" });
+    });
+    observer.observe(card);
+    observer.observe(panel);
+    return () => observer.disconnect();
+  }, [selectedId, reduceMotion]);
+
   const connectedLabels = useMemo(() => {
     if (!selectedNode) return { outgoing: [], incoming: [], possible: [] };
     const nodeById = new Map(blueprint.nodes.map((n) => [n.id, n.label]));
@@ -288,19 +288,19 @@ export const BlueprintView: React.FC<BlueprintViewProps> = ({
   if (blueprint.nodes.length === 0) {
     return (
       <div className="empty-canvas">
-        <div className="empty-ring">
-          <Sparkles size={20} />
-        </div>
-        <div className="empty-title">Watching your workspace</div>
-        <div className="empty-sub">
-          Save a change to see which parts of your app it touches.
-        </div>
+        <div className="empty-title">Nothing to map yet</div>
+        <p className="empty-sub">When this project contains an app, its parts and their connections appear here.</p>
       </div>
     );
   }
 
-  const check = plain && !demo ? screenToCheck(blueprint) : null;
+  const closePeek = () => {
+    if (selectedId) nodeEls.current.get(selectedId)?.focus({ preventScroll: true });
+    setSelectedId(null);
+  };
+
   const hasEdits = blueprint.nodes.some((n) => n.status === "building" || n.status === "updating");
+  const DetailTitle = plain && !replaying ? "h3" : "h2";
   const fileCount = blueprint.nodes.reduce((sum, n) => sum + (n.memberCount ?? 0), 0);
   // Picking another file of the same area keeps the old code in place until the new one has arrived
   const isStale = loadingSnippet && snippet !== null && snippet.filePath !== peekFile;
@@ -309,12 +309,13 @@ export const BlueprintView: React.FC<BlueprintViewProps> = ({
   return (
     <>
       <div className="bp-container" ref={containerRef} onClick={() => setSelectedId(null)}>
-        {onSetScope && blueprint.scope && blueprint.totalRepoNodes >= MIN_NODES_FOR_SCOPES && (
-          <div className="bp-scope" role="group" aria-label="Blueprint scope">
+        {!plain && onSetScope && blueprint.scope && blueprint.totalRepoNodes >= MIN_NODES_FOR_SCOPES && (
+          <div className="choices bp-scope" role="group" aria-label="Map scope">
             {SCOPES.map(({ scope, label, title }) => (
               <button
                 key={scope}
                 type="button"
+                className="choice"
                 title={title}
                 aria-pressed={blueprint.scope === scope}
                 onClick={() => {
@@ -326,17 +327,7 @@ export const BlueprintView: React.FC<BlueprintViewProps> = ({
             ))}
           </div>
         )}
-        {check && (
-          <aside className="where-to-look" aria-label="Where to look">
-            <Layout size={19} aria-hidden />
-            <div>
-              <span>{check.possible ? "Possible connection" : "Where to look"}</span>
-              <p><strong>{check.screen}</strong> · {check.reason}</p>
-            </div>
-          </aside>
-        )}
         <div className="bp-graph-canvas" ref={canvasRef}>
-          {/* Real measured cubic-bezier SVG connector layer */}
           <svg
             className="bp-svg-overlay"
             width={svgSize.width}
@@ -344,44 +335,12 @@ export const BlueprintView: React.FC<BlueprintViewProps> = ({
             viewBox={`0 0 ${svgSize.width} ${svgSize.height}`}
             aria-hidden="true"
           >
-            <defs>
-              <filter id="svEdgeGlow">
-                <feGaussianBlur stdDeviation="2.4" result="blur" />
-                <feMerge>
-                  <feMergeNode in="blur" />
-                  <feMergeNode in="SourceGraphic" />
-                </feMerge>
-              </filter>
-            </defs>
-            {edgePaths.map((edge) => {
-              const tone = edgeTone(edge);
-              return (
-                <g key={edge.id} className="bp-edge" data-evidence={edge.evidence}>
-                  <path
-                    d={edge.d}
-                    fill="none"
-                    stroke={tone.stroke}
-                    strokeWidth={tone.width}
-                    strokeLinecap="round"
-                    strokeDasharray={edge.evidence === "inferred" ? "4 4" : undefined}
-                  />
-                  <circle cx={edge.start.x} cy={edge.start.y} r="2.4" fill={tone.accent} />
-                  <path
-                    d={arrowPath(edge.end, edge.heading)}
-                    fill="none"
-                    stroke={tone.accent}
-                    strokeWidth="1.6"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                  />
-                  {(edge.active || edge.evidence === "observed") && (
-                    <circle className="bp-edge-pulse" r="2.6" fill={tone.pulse} filter="url(#svEdgeGlow)">
-                      <animateMotion dur="1.7s" repeatCount="indefinite" path={edge.d} />
-                    </circle>
-                  )}
-                </g>
-              );
-            })}
+            {edgePaths.map((edge) => (
+              <g key={edge.id} className="bp-edge" data-evidence={edge.evidence} data-active={edge.active}>
+                <path d={edge.d} strokeDasharray={edge.evidence === "inferred" ? "4 4" : undefined} />
+                <path d={arrowPath(edge.end, edge.heading)} />
+              </g>
+            ))}
           </svg>
 
           <div className="bp-layers">
@@ -394,9 +353,11 @@ export const BlueprintView: React.FC<BlueprintViewProps> = ({
                       const isSelected = selectedNode?.id === node.id;
                       const observed = node.evidence === "observed";
                       const isCalm = node.status === "connected" || node.status === "ready";
-                      // The chip already tells how many files an area has, so its description does not repeat it
+                      const Icon = KIND_ICONS[node.kind];
+                      // The count already tells how many files an area has, so its description does not repeat it
                       const count = node.memberCount && isCalm ? plural(node.memberCount, "file") : null;
                       const subtitle = count ? node.subtitle.replace(` · ${count}`, "") : node.subtitle;
+                      const status = count ?? statusLabel(node);
                       return (
                         <motion.button
                           key={node.id}
@@ -409,38 +370,24 @@ export const BlueprintView: React.FC<BlueprintViewProps> = ({
                           data-diff={node.diffStatus}
                           aria-expanded={isSelected}
                           className={`bp-card ${compact ? "compact" : ""} ${node.status} ${isSelected ? "selected" : ""}`}
-                          initial={{ opacity: 0, y: 12, scale: 0.96 }}
-                          animate={{ opacity: 1, y: 0, scale: 1 }}
-                          exit={{ opacity: 0, scale: 0.94 }}
-                          transition={{ duration: 0.34, ease: [0.22, 1, 0.36, 1] }}
+                          initial={{ opacity: 0 }}
+                          animate={{ opacity: 1 }}
+                          exit={{ opacity: 0 }}
+                          transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
                           onClick={(e) => {
                             e.stopPropagation();
                             setSelectedId((prev) => (prev === node.id ? null : node.id));
                           }}
                         >
-                          {node.diffStatus === "added" && (
-                            <span className="bp-added-badge" title="New piece">
-                              <Plus size={9} strokeWidth={3} aria-hidden="true" />
-                              <span className="sr-only">New piece</span>
-                            </span>
-                          )}
-                          <div className="bp-icon-box">
-                            {renderKindIcon(node.kind)}
-                            {observed && (
-                              <span className="bp-live-dot" title="Observed live">
-                                <span className="sr-only">Observed live</span>
-                              </span>
-                            )}
-                          </div>
-                          <div className="bp-card-body">
-                            <div className="bp-card-top">
+                          <Icon className="bp-icon" size={17} aria-hidden />
+                          <span className="bp-card-body">
+                            <span className="bp-card-top">
                               <span className="bp-card-title">{node.label}</span>
-                              {(count || node.chipLabel) && <span className={`bp-chip ${count ? "count" : node.status}`}>
-                                {count ?? node.chipLabel}
-                              </span>}
-                            </div>
-                            {(!compact || plain) && <div className="bp-card-sub">{subtitle}</div>}
-                          </div>
+                              {status && <span className={`bp-chip ${count ? "count" : node.status}`}>{status}</span>}
+                            </span>
+                            {(!compact || plain) && <span className="bp-card-sub">{subtitle}</span>}
+                            {observed && <span className="bp-observed">Seen running</span>}
+                          </span>
                         </motion.button>
                       );
                     })}
@@ -453,46 +400,40 @@ export const BlueprintView: React.FC<BlueprintViewProps> = ({
 
         {isOverview ? (
           <div className="bp-slice-note">
-            {plural(blueprint.nodes.length, "area")} · {plural(fileCount, "file")} in project
+            {plural(blueprint.nodes.length, "area")}, {plural(fileCount, "file")}
           </div>
         ) : (
           blueprint.totalRepoNodes > blueprint.nodes.length && (
             <div className="bp-slice-note">
               {plain ? "Showing the parts around this change" : hasEdits
-                ? `Focused on ${plural(blueprint.nodes.length, "active piece")} · ${blueprint.totalRepoNodes} total in project`
-                : `Showing ${blueprint.nodes.length} of ${plural(blueprint.totalRepoNodes, "piece")} in project`}
+                ? `Showing ${plural(blueprint.nodes.length, "part")} around the latest work, of ${blueprint.totalRepoNodes} in the project`
+                : `Showing ${blueprint.nodes.length} of ${plural(blueprint.totalRepoNodes, "part")} in the project`}
             </div>
           )
         )}
       </div>
 
-      {/* Code Peek v2 with real inline code snippet, kept in view while the graph scrolls */}
+      {/* Details of the chosen part, kept in view while the map scrolls */}
       <div className="code-peek-anchor">
         <AnimatePresence>
           {selectedNode && (
             <motion.div
+              ref={peekRef}
               className="code-peek"
-              initial={{ opacity: 0, y: 14 }}
+              role="group"
+              aria-label={`About ${selectedNode.label}`}
+              initial={{ opacity: 0, y: 12 }}
               animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: 12 }}
+              exit={{ opacity: 0, y: 8 }}
               transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
             >
               <div className="code-peek-head">
-                <div style={{ display: "flex", alignItems: "center", gap: 7, minWidth: 0 }}>
-                  <span className="code-peek-title">{selectedNode.label}</span>
-                  {selectedNode.gitStatus && selectedNode.gitStatus !== "clean" && (
-                    <span className="git-pill">
-                      {selectedNode.gitStatus === "added" ? "New in Git" : "Modified"}
-                    </span>
-                  )}
-                </div>
-                <button
-                  type="button"
-                  className="code-peek-close"
-                  aria-label="Close code details"
-                  onClick={() => setSelectedId(null)}
-                >
-                  <X size={14} />
+                <DetailTitle>{selectedNode.label}</DetailTitle>
+                {selectedNode.gitStatus && selectedNode.gitStatus !== "clean" && (
+                  <span className="git-note">{selectedNode.gitStatus === "added" ? "New in Git" : "Modified"}</span>
+                )}
+                <button type="button" className="icon-btn" aria-label="Close details" onClick={closePeek}>
+                  <X size={16} aria-hidden />
                 </button>
               </div>
 
@@ -501,13 +442,10 @@ export const BlueprintView: React.FC<BlueprintViewProps> = ({
                   {peekFile}
                   {selectedNode.routePath ? ` · ${selectedNode.routePath}` : ""}
                 </div>
-              ) : <p className="overview-role">{selectedNode.subtitle}</p>}
+              ) : <p>{selectedNode.subtitle}</p>}
 
               {selectedNode.observedLatencyMs != null && (
-                <div className="code-peek-observed">
-                  <span className="bp-live-dot inline" aria-hidden="true" />
-                  Observed live · {formatLatency(selectedNode.observedLatencyMs)}
-                </div>
+                <p className="code-peek-observed">Seen running, took {formatLatency(selectedNode.observedLatencyMs)}</p>
               )}
 
               {(connectedLabels.incoming.length > 0 || connectedLabels.outgoing.length > 0 || connectedLabels.possible.length > 0) && (
@@ -516,7 +454,7 @@ export const BlueprintView: React.FC<BlueprintViewProps> = ({
                     <span>Used by {connectedLabels.incoming.join(", ")}</span>
                   )}
                   {connectedLabels.outgoing.length > 0 && (
-                    <span>{plain ? "Uses " : "Talks to "}{connectedLabels.outgoing.join(", ")}</span>
+                    <span>Uses {connectedLabels.outgoing.join(", ")}</span>
                   )}
                   {connectedLabels.possible.length > 0 && (
                     <span>May connect to {connectedLabels.possible.join(", ")}</span>
@@ -553,20 +491,21 @@ export const BlueprintView: React.FC<BlueprintViewProps> = ({
               )}
 
               {!showCode ? (
-                <button type="button" className="overview-link" onClick={() => setShowCodeFor(selectedNode.id)}>
+                <button type="button" className="btn" onClick={() => setShowCodeFor(selectedNode.id)}>
                   View code
                 </button>
               ) : showsSnippet ? (
                 <>
-                  {replaying && <div className="code-peek-note">Code shown is today's version</div>}
-                  <pre className={`code-snippet-box ${isStale ? "stale" : ""}`} aria-busy={isStale}>
+                  {replaying && <div className="code-peek-note">This is the file as it is today</div>}
+                  <pre className={`code-snippet-box ${isStale ? "stale" : ""}`} aria-busy={isStale}
+                    tabIndex={0} aria-label="Current code excerpt">
                     <code>{snippet.code}</code>
                   </pre>
                 </>
               ) : loadingSnippet ? (
-                <div className="code-snippet-box muted">Loading code preview…</div>
+                <div className="code-snippet-box muted">Loading the file…</div>
               ) : (
-                <div className="code-peek-meta">{selectedNode.subtitle}</div>
+                <p>{selectedNode.subtitle}</p>
               )}
             </motion.div>
           )}

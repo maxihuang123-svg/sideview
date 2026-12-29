@@ -2,18 +2,20 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import type { ControlCommand, StoryMoment, ViewMode, VisualState } from "../shared/types";
 import { useCompanionState } from "./hooks/useCompanionState";
-import { ActivityOverview } from "./components/ActivityOverview";
+import { ActivityOverview, activityStory, WhereToLook } from "./components/ActivityOverview";
+import { DemoControls } from "./components/DemoControls";
 import { DemoGuide } from "./components/DemoGuide";
 import { InformationOverview } from "./components/InformationOverview";
-import { plainState } from "./utils/plainOverview";
+import { plainState, scenes, screenToCheck } from "./utils/plainOverview";
 import { Header } from "./components/Header";
 import { ReplayBar } from "./components/ReplayBar";
 import { BlueprintView } from "./components/BlueprintView";
 import { LivePreviewView } from "./components/LivePreviewView";
 import { DataView } from "./components/DataView";
 import { SpeedView } from "./components/SpeedView";
-import { FloatingDock } from "./components/FloatingDock";
 import { SettingsSheet } from "./components/SettingsSheet";
+import { StageHead } from "./components/StageHead";
+import { ViewTabs } from "./components/ViewTabs";
 
 const MODE_KEYS: Record<string, ViewMode> = {
   "1": "blueprint",
@@ -38,6 +40,7 @@ export const App: React.FC = () => {
   const [replayMoment, setReplayMoment] = useState<StoryMoment | null>(null);
   const [peekResetCount, setPeekResetCount] = useState(0);
   const peekOpenRef = useRef(false);
+  const bodyRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (!state?.agentContextEnabled) {
@@ -55,11 +58,18 @@ export const App: React.FC = () => {
   const older = replayIndex >= 0 ? replayable[replayIndex + 1] : undefined;
   const newer = replayIndex >= 0 ? replayable[replayIndex - 1] : replayable[replayable.length - 1];
 
+  // Each step of a simulation starts with its headline
+  const demoIndex = state?.demoStep?.index ?? state?.activityDemo?.step;
+  useEffect(() => {
+    const body = bodyRef.current;
+    for (const el of [body, body?.querySelector(".story")]) el?.scrollTo({ top: 0 });
+  }, [demoIndex]);
+
   const handlePeekChange = useCallback((open: boolean) => {
     peekOpenRef.current = open;
   }, []);
 
-  // Dock buttons and shortcuts always act on the live view, so they leave replay first
+  // Tabs and shortcuts always act on the live view, so they leave replay first
   const controlLive = useCallback(
     (cmd: ControlCommand) => {
       setReplayMoment(null);
@@ -111,9 +121,9 @@ export const App: React.FC = () => {
   if (!state) {
     return (
       <div className="app-shell" data-mode="blueprint">
-        <div className="ambient-glow" />
-        <div className="empty-canvas">
+        <div className="empty-canvas" role="status">
           <div className="empty-title">Connecting to Sideview…</div>
+          <p className="empty-sub">If this takes a while, check that Sideview is still running in your terminal.</p>
         </div>
       </div>
     );
@@ -134,29 +144,25 @@ export const App: React.FC = () => {
   const plain = state.control.autoFollow;
   const view = plain ? plainState(current, snapshot?.demoIndex ?? state.demoStep?.index) : current;
 
-  const showActivity = !snapshot && !state.demoStep && (plain || Boolean(state.activityDemo));
+  // Overview tells the story beside the view it follows. Every other tab is just that view.
+  const { activityDemo, demoStep } = state;
+  const showActivity = plain && !snapshot && !demoStep;
   const onlyActivity = showActivity && view.activeMode === "blueprint" && view.blueprint.nodes.length === 0;
-  const activity = showActivity ? <ActivityOverview state={state} connected={connected} onAdvance={triggerDemo}
-    onSettings={() => setSettingsOpen(true)} /> : null;
-  const layout = state.demoStep ? " demo-shell" : showActivity && !onlyActivity ? " work-shell" : "";
+  const check = plain && !demoStep ? screenToCheck(view.blueprint) : null;
+  const activity = showActivity
+    ? <ActivityOverview state={state} check={check} onSettings={() => setSettingsOpen(true)} /> : null;
+  const story = demoStep && plain && !snapshot ? <DemoGuide step={demoStep} /> : onlyActivity ? null : activity;
+  const advanceDemo = async (action: "next" | "restart") => {
+    setReplayMoment(null);
+    setMilestonesOpen(false);
+    setPeekResetCount((n) => n + 1);
+    return triggerDemo(action);
+  };
 
   return (
-    <div className={"app-shell" + layout} data-mode={view.activeMode} data-plain={plain} data-replay={snapshot ? "true" : undefined}>
-      <div className="ambient-glow" />
-
-      {!onlyActivity && activity}
-      {state.demoStep && (
-        <DemoGuide key={state.demoStep.index} step={state.demoStep} onAdvance={async (action) => {
-          setReplayMoment(null);
-          setMilestonesOpen(false);
-          setPeekResetCount((n) => n + 1);
-          return triggerDemo(action);
-        }} />
-      )}
-
+    <div className="app-shell" data-mode={view.activeMode} data-plain={plain} data-layout={story ? "split" : "single"}>
       <Header
-        state={onlyActivity ? { ...view, caption: state.agentContextEnabled
-          ? "Following agent activity and project changes." : "Following changes in this folder." } : view}
+        state={view}
         onOpenSettings={() => setSettingsOpen(true)}
         connected={connected}
         onSetGoal={(goal) => void sendControl({ action: "set_goal", goal })}
@@ -165,97 +171,112 @@ export const App: React.FC = () => {
         onMilestonesOpenChange={setMilestonesOpen}
         replayMomentId={replayMomentId}
         onReplay={setReplayMoment}
-      />
-
-      <AnimatePresence initial={false}>
-        {replayMoment && (
-          <ReplayBar
-            key="replay-bar"
-            timestamp={replayMoment.timestamp}
-            onOlder={older ? () => setReplayMoment(older) : null}
-            onNewer={newer ? () => setReplayMoment(newer) : null}
-            onExit={() => setReplayMoment(null)}
-          />
-        )}
-      </AnimatePresence>
-
-      <main className="sv-stage">
-        <AnimatePresence mode="wait">
-          <motion.div
-            key={view.activeMode}
-            className="sv-view-wrap"
-            initial={{ opacity: 0, y: 8, scale: 0.985 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: -6, scale: 0.99 }}
-            transition={{ duration: 0.34, ease: [0.22, 1, 0.36, 1] }}
-          >
-            {onlyActivity && activity}
-            {!onlyActivity && view.activeMode === "blueprint" && (
-              <BlueprintView
-                key={plain ? "overview" : "details"}
-                blueprint={view.blueprint}
-                plain={plain}
-                demo={Boolean(view.demoStep)}
-                onSetScope={
-                  snapshot
-                    ? undefined
-                    : (scope) => void sendControl({ action: "set_blueprint_scope", blueprintScope: scope })
-                }
-                resetSelectionKey={`${replayMomentId ?? "live"}:${peekResetCount}`}
-                onPeekChange={handlePeekChange}
-                replaying={snapshot !== null}
-              />
-            )}
-            {view.activeMode === "preview" && (
-              <LivePreviewView
-                preview={view.preview}
-                demo={state.demoMode}
-                onSelectRoute={(route) => void sendControl({ action: "set_route", route })}
-                onSetPreviewUrl={(previewUrl) =>
-                  sendControl({ action: "set_preview_url", previewUrl })
-                }
-                onCaptureSnapshot={state.cacheEnabled ? captureSnapshot : undefined}
-                replaying={snapshot !== null}
-              />
-            )}
-            {view.activeMode === "data" && (plain ? (
-              <InformationOverview model={view.dataModel} demo={view.demoMode}
-                onDetails={() => controlLive({ action: "set_mode", mode: "data" })} />
-            ) : <DataView dataModel={view.dataModel} />)}
-            {view.activeMode === "speed" && <SpeedView speed={view.speed} simulated={state.demoMode} />}
-          </motion.div>
-        </AnimatePresence>
-
-        <FloatingDock
+      >
+        <ViewTabs
           activeMode={view.activeMode}
           availableModes={state.availableModes}
           control={snapshot ? { ...state.control, autoFollow: false } : state.control}
           onAuto={() => controlLive({ action: "set_auto" })}
           onSelectMode={(mode) => controlLive({ action: "set_mode", mode })}
           onTogglePin={() => controlLive({ action: "toggle_pin" })}
-          onOpenSettings={() => setSettingsOpen(true)}
         />
+      </Header>
 
-        {settingsOpen && (
-          <SettingsSheet
-            contextEnabled={state.agentContextEnabled}
-            activityOnly={state.activityOnly}
-            contextSource={state.agentContext.source}
-            onDisableContext={() => sendControl({ action: "disable_agent_context" })}
-            demo={state.demoMode}
-            cacheEnabled={state.cacheEnabled}
-            gitEnabled={state.gitEnabled}
-            tracesEnabled={state.tracesEnabled}
-            translator={state.translator}
-            preview={state.preview}
-            onClose={() => setSettingsOpen(false)}
-            onSaveTranslator={updateTranslator}
-            onSetPreviewUrl={(previewUrl) =>
-              sendControl({ action: "set_preview_url", previewUrl })
-            }
-          />
+      {!connected && (
+        <p className="connection-note" role="alert">Connection lost. Trying again. What you see may be out of date.</p>
+      )}
+      {replayMoment && (
+        <ReplayBar
+          timestamp={replayMoment.timestamp}
+          onOlder={older ? () => setReplayMoment(older) : null}
+          onNewer={newer ? () => setReplayMoment(newer) : null}
+          onExit={() => setReplayMoment(null)}
+        />
+      )}
+
+      <div className="sv-body" ref={bodyRef}>
+        {story}
+        {demoStep && (
+          <DemoControls step={demoStep.index} total={scenes.length} next={scenes[demoStep.index - 1].next}
+            nextLabel={"Next demo step: " + scenes[demoStep.index - 1].next}
+            note={story ? undefined : scenes[demoStep.index - 1].title} onAdvance={advanceDemo} />
         )}
-      </main>
+        {activityDemo && (
+          <DemoControls step={activityDemo.step} total={activityDemo.total} next="Next update"
+            note={story ? undefined : activityStory[activityDemo.step - 1]} onAdvance={advanceDemo} />
+        )}
+
+        <main className="sv-stage">
+          {!onlyActivity && <StageHead state={view} replaying={snapshot !== null} leads={!story} />}
+          {check && !activity && <WhereToLook check={check} />}
+          <AnimatePresence mode="wait" initial={false}>
+            <motion.div
+              key={view.activeMode}
+              className="sv-view-wrap"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.16, ease: "easeOut" }}
+            >
+              {onlyActivity && activity}
+              {!onlyActivity && view.activeMode === "blueprint" && (
+                <BlueprintView
+                  key={plain ? "overview" : "details"}
+                  blueprint={view.blueprint}
+                  plain={plain}
+                  onSetScope={
+                    snapshot
+                      ? undefined
+                      : (scope) => void sendControl({ action: "set_blueprint_scope", blueprintScope: scope })
+                  }
+                  resetSelectionKey={`${replayMomentId ?? "live"}:${peekResetCount}`}
+                  onPeekChange={handlePeekChange}
+                  replaying={snapshot !== null}
+                />
+              )}
+              {view.activeMode === "preview" && (
+                <LivePreviewView
+                  preview={view.preview}
+                  demo={state.demoMode}
+                  onSelectRoute={(route) => void sendControl({ action: "set_route", route })}
+                  onSetPreviewUrl={(previewUrl) =>
+                    sendControl({ action: "set_preview_url", previewUrl })
+                  }
+                  onCaptureSnapshot={state.cacheEnabled ? captureSnapshot : undefined}
+                  replaying={snapshot !== null}
+                />
+              )}
+              {view.activeMode === "data" && (plain ? (
+                <InformationOverview model={view.dataModel} demo={view.demoMode} heading={story ? "h3" : "h2"}
+                  onDetails={() => controlLive({ action: "set_mode", mode: "data" })} />
+              ) : <DataView dataModel={view.dataModel} />)}
+              {view.activeMode === "speed" && (
+                <SpeedView speed={view.speed} simulated={state.demoMode} heading={story ? "h3" : "h2"} />
+              )}
+            </motion.div>
+          </AnimatePresence>
+        </main>
+      </div>
+
+      {settingsOpen && (
+        <SettingsSheet
+          contextEnabled={state.agentContextEnabled}
+          activityOnly={state.activityOnly}
+          contextSource={state.agentContext.source}
+          onDisableContext={() => sendControl({ action: "disable_agent_context" })}
+          demo={state.demoMode}
+          cacheEnabled={state.cacheEnabled}
+          gitEnabled={state.gitEnabled}
+          tracesEnabled={state.tracesEnabled}
+          translator={state.translator}
+          preview={state.preview}
+          onClose={() => setSettingsOpen(false)}
+          onSaveTranslator={updateTranslator}
+          onSetPreviewUrl={(previewUrl) =>
+            sendControl({ action: "set_preview_url", previewUrl })
+          }
+        />
+      )}
     </div>
   );
 };

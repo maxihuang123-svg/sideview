@@ -1,36 +1,34 @@
 # Sideview
 
-**See what your agents are working on without reading code or tool calls.** Sideview turns a stream of saves and optional agent activity into a short summary. You can see what changed, what happened earlier and where to look if something needs attention.
+**See what your agents are doing without reading code or tool calls.** Sideview watches a project folder and explains what changed. Turn on local agent activity to see who requested a step and whether a check reported a problem.
 
-An agent might be revising a visitor guide, changing a spreadsheet or building a registration screen. When a check reports a problem, Sideview calls it out. Select a part of the app to see how it fits into the work. The code stays one click further away.
+<picture>
+  <source media="(prefers-reduced-motion: reduce)" srcset="docs/media/activity.png">
+  <img width="100%" alt="Simulated open day. Two agents change a guide, a spreadsheet and a booking rule. A check catches an overbooking problem and the next check passes." src="docs/media/activity.webp">
+</picture>
 
-<a href="https://github.com/maxihuang123-svg/sideview/releases/download/v0.7.0/sideview-activity.mp4">
-  <picture>
-    <source media="(prefers-reduced-motion: reduce)" srcset="https://raw.githubusercontent.com/maxihuang123-svg/sideview/v0.7.0/docs/media/activity.png">
-    <img width="100%" alt="Recorded Sideview simulation. Two agents plan an open day. A guide, a spreadsheet and a registration screen change. A check reports an error, then a later check finishes cleanly." src="https://raw.githubusercontent.com/maxihuang123-svg/sideview/v0.7.0/docs/media/activity.webp">
-  </picture>
-</a>
-
-[Watch the 26-second overview](https://github.com/maxihuang123-svg/sideview/releases/download/v0.7.0/sideview-activity.mp4) · [Still image](https://raw.githubusercontent.com/maxihuang123-svg/sideview/v0.7.0/docs/media/activity.png) · [Release and checksums](https://github.com/maxihuang123-svg/sideview/releases/tag/v0.7.0)
+[Try the offline demo](https://github.com/maxihuang123-svg/sideview/releases/download/v0.8.0/sideview-open-day.html) · [Watch the 26-second walkthrough](https://github.com/maxihuang123-svg/sideview/releases/download/v0.8.0/sideview-activity.mp4) · [Still image](docs/media/activity.png) · [Release and checksums](https://github.com/maxihuang123-svg/sideview/releases/tag/v0.8.0)
 
 ## Try it in a minute
 
-Use Node.js 20+ and npm. Paste this into a terminal from any folder. npm downloads the package from the **GitHub release** and installs its dependencies. Sideview runs locally in a browser or the T3 Code sidebar. No account or API key is required.
+**No installation needed.** [Download the Open Day simulation](https://github.com/maxihuang123-svg/sideview/releases/download/v0.8.0/sideview-open-day.html), open the HTML file in a browser and choose **Next update**. Follow two simulated agents as they change a visitor guide, a room-capacity spreadsheet and a booking rule. A check catches an overbooking problem. See what changes before the check passes.
+
+The file works offline and only contains the example. To try the full app with Node.js 20+ and npm, run this from any folder. No account or API key is required.
 
 ```sh
-npm exec --yes --package=https://github.com/maxihuang123-svg/sideview/releases/download/v0.7.0/sideview-0.7.0.tgz -- sideview --demo
+npm exec --yes --package=https://github.com/maxihuang123-svg/sideview/releases/download/v0.8.0/sideview-0.8.0.tgz -- sideview --demo
 ```
 
-Open the address in the terminal, usually `http://localhost:4310`. Choose **Next update** to follow two simulated agents as they try to prevent overbooking at an open day. Notice how a change behind the scenes points back to the registration screen. Watch the first check report a problem, then see the outcome of the next one.
+Open the address printed in the terminal, usually `http://localhost:4310`. Select **Registration screen** to see how the booking rule affects visitors.
 
-This is a **simulation**. The project files are disposable and the agent requests and results are invented. The notes marked **Demo story** explain the example. The activity panel and project map use the same local rules as a real project. Press Ctrl+C to stop and remove the temporary project.
+Both CLI demos use temporary files and simulated agent activity. The overview and map use the same local analysis as a real project. Press Ctrl+C to stop and remove the temporary project.
 
 ## Follow your own work
 
 Install the release once, then start Sideview in the folder where you work.
 
 ```sh
-npm install --global https://github.com/maxihuang123-svg/sideview/releases/download/v0.7.0/sideview-0.7.0.tgz
+npm install --global https://github.com/maxihuang123-svg/sideview/releases/download/v0.8.0/sideview-0.8.0.tgz
 cd /path/to/your/project
 sideview .
 ```
@@ -43,25 +41,27 @@ sideview .
 
 The default works for documents, spreadsheets, slides, designs, notebooks and software projects. Sideview uses file names and recognized code roles to summarize edits. It can’t infer the precise change to a paragraph or a spreadsheet cell. A recognized tool request can tell you an agent started a check. A result appears only when Sideview can match it to a reported outcome. Tools and agents without compatible local logs still appear through project edits.
 
-Leave **Auto** on to see the latest activity and recent steps. When several agent actions arrive, a short summary groups them by provider. Sessions using the same provider share a label. In a narrow sidebar, select **Earlier activity**. Type your own goal in the title at any time. When Sideview can trace a change back to a screen, **Where to look** suggests what to check. Possible connections are labeled separately. Choose a part to understand its role, then **View code** if you want the source.
+In **Overview**, the headline explains the latest change. **Agents** shows the last known action for each provider, grouping sessions that use the same one. **Needs you** flags a check or build that reported a problem. **Where to look** suggests a screen you can try after an edit. Expand **Earlier activity** for the sequence of events.
+
+Choose the project title to set your own goal. Select a part of the map in Overview to learn its role, then choose **View code** if you want the source. In the separate **Map** tab, selecting a part opens the excerpt immediately.
 
 ## Explore an app
 
 For a second simulation, run `sideview --demo shop`. Follow an agent adding search to SoundShop. Choose **Check stock**, then **Connect search**. Select **Search results** to see how the two checks fit together. Choose **Try the shop** and replace `headphones` with `studio`. Three matches become one.
 
-[![Simulated shop showing search, suggestions, a stock check and the product list](https://raw.githubusercontent.com/maxihuang123-svg/sideview/v0.7.0/docs/media/sideview.png)](https://github.com/maxihuang123-svg/sideview/releases/download/v0.7.0/sideview-demo.mp4)
+[![SoundShop simulation showing how the search results depend on names, stock and product data](docs/media/sideview.png)](docs/media/sideview.webp)
 
-[Watch the 33-second shop walkthrough](https://github.com/maxihuang123-svg/sideview/releases/download/v0.7.0/sideview-demo.mp4) · [Animated version](https://raw.githubusercontent.com/maxihuang123-svg/sideview/v0.7.0/docs/media/sideview.webp)
+[Watch the shop simulation](docs/media/sideview.webp) · [Download the 34-second walkthrough](https://github.com/maxihuang123-svg/sideview/releases/download/v0.8.0/sideview-demo.mp4)
 
 The shop has working local search endpoints and synthetic products. Sideview analyzes changes to the sample code, API and data model. The five timing samples are illustrative. Both demos work offline once installed.
 
-Larger projects start with a map of the main areas. Sideview switches to the active files when you edit them and returns to the overview after two quiet minutes. Use the history button to replay a recent change to the map. Code excerpts always show the current file.
+Larger projects start with a map of the main areas. Sideview follows recent edits and returns to the project map after two quiet minutes. Choose **Earlier moments** to revisit the map at an earlier point. Code excerpts always show the current file.
 
 | View | What you can do |
 | --- | --- |
-| **Blueprint** | Follow a screen through an API to the code and data it uses. Inspect up to six active blocks or explore a project area. |
-| **Live** | Connect a running app in Settings or use `sideview . --preview-url http://localhost:5173`. Switch viewport sizes or compare two screenshots. |
-| **Data** | Explore models and their relationships. Switch between plain names and field types. |
+| **Map** | Follow a screen through an API to the code and data it uses. Inspect up to six active blocks or explore a project area. |
+| **Preview** | Connect a running app in Settings or use `sideview . --preview-url http://localhost:5173`. Switch viewport sizes or compare two screenshots. |
+| **Data** | Explore models and their relationships. Choose **Technical names** to see field names and types. |
 | **Speed** | Compare measurements when the project supplies benchmark data. Noisy comparisons are marked. |
 
 Sideview infers connections from code. It can miss dynamic routes and calls. [Optional OpenTelemetry traces](docs/plugins.md#live-traces-from-your-running-app-opentelemetry) add evidence from a running app.
@@ -83,8 +83,8 @@ With `sideview` on your PATH, run `sideview init --dry-run` in the project to se
 
 | Key | Action |
 | --- | --- |
-| `1` `2` `3` `4` | Blueprint, Live, Data, Speed |
-| `A` | Follow changes automatically |
+| `1` `2` `3` `4` | Map, Preview, Data, Speed |
+| `A` | Return to Overview and follow changes |
 | `P` | Pin or unpin the current view |
 | `,` | Open or close Settings |
 | `Esc` | Close the top panel or leave replay |
@@ -111,14 +111,18 @@ For a custom measurement, save a file such as `benchmarks/search.bench.json` bef
 
 ## Develop locally
 
+Run these commands from the root of the source checkout.
+
 ```sh
-git clone https://github.com/maxihuang123-svg/sideview.git
-cd sideview
 npm ci --prefer-offline
 npm run typecheck
 npm run build
 npm run demo
 ```
+
+Use `npm run demo -- shop` for the shop simulation. To follow another folder with the local build, run `npm start -- /path/to/your/project`, optionally with `--agent-activity`.
+
+**Make a demo anyone can open.** Run `npm run demo:html` in this checkout after installing dependencies. Open `artifacts/sideview-open-day.html` in a browser. The file includes the five simulated updates, the interactive map and sample code. It works offline without Node.js or a running server. It can only replay the built-in example.
 
 Run `npm test` for the full suite, `npm run test:e2e` for the browser checks and `npm run bench:self` for the 120-file performance test. Browser tests skip when no supported executable is found. Check the reported count.
 

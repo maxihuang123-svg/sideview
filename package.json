@@ -1,6 +1,6 @@
 {
   "name": "sideview",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "description": "Follow agent activity and project changes in plain language without reading code or tool calls.",
   "license": "MIT",
   "repository": {
@@ -35,6 +35,7 @@
     "build:client": "vite build",
     "start": "node dist/server/cli.js",
     "demo": "node dist/server/cli.js --demo",
+    "demo:html": "npm run build && node scripts/export-demo.mjs",
     "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.client.json",
     "test": "vitest run",
     "test:e2e": "vitest run tests/e2e.playwright.test.ts",

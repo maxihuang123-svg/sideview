@@ -753,6 +753,7 @@ export class CompanionEngine {
     const translated = this.translator.translateSync({
       project: this.project,
       activeMode: decision.activeMode,
+      preview,
       slice,
       agentContext: currentContext,
       hasRecentEdits,

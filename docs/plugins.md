@@ -5,7 +5,7 @@
 
 ## Add your own view
 
-Every view in the bottom dock (Blueprint, Live, Data, Speed) is backed by a small `VisualizationPlugin`. The plugin decides **whether the view is offered right now**; a React component draws it.
+The Overview tab follows the latest work. Each view it can display (Map, Preview, Data and Speed) has a `VisualizationPlugin` and a React component. The plugin reports availability. The header always offers Map and Preview, which include setup instructions for empty projects.
 
 Plugins are part of the source code: you add one in a fork or a pull request. Sideview does not load plugins from npm packages or from the project it is watching, so opening an unknown repository never runs code from it.
 
@@ -63,7 +63,7 @@ import React from "react";
 export const ScreensView: React.FC<{ routes: string[] }> = ({ routes }) => (
   <div className="data-container">
     {routes.map((route) => (
-      <div key={route} className="data-card">
+      <div key={route} className="record">
         <span className="data-card-title">{route}</span>
       </div>
     ))}
@@ -79,25 +79,15 @@ and show it in `src/client/App.tsx`, next to the other views:
 
 If your view needs data that is not in `VisualState` yet, add a field there and fill it in `composeState()` in `src/server/engine.ts`.
 
-**4. Make it reachable.** Add a button in `src/client/components/FloatingDock.tsx`:
+**4. Make it reachable.** Add a title for `screens` to `TITLES` in `src/client/components/StageHead.tsx` and an entry in `VIEWS` in `src/client/components/ViewTabs.tsx`.
 
-```tsx
-{availableModes.includes("screens") && (
-  <button
-    type="button"
-    className={`dock-btn ${isManual("screens") ? "active" : ""}`}
-    aria-pressed={isManual("screens")}
-    title="Screens (5)"
-    onClick={() => onSelectMode("screens")}
-  >
-    Screens
-  </button>
-)}
+```ts
+{ mode: "screens", label: "Screens", hint: "Available screens (5)", optional: true },
 ```
 
-For a keyboard shortcut, add `"5": "screens"` to `MODE_KEYS` in `App.tsx` and include the view in the `optional` check right below it.
+For the keyboard shortcut, add `"5": "screens"` to `MODE_KEYS` in `App.tsx` and include `mode === "screens"` in the optional mode check. Update any other exhaustive mappings flagged by `npm run typecheck`.
 
-**5. Optional: let Auto pick it.** Views are only chosen automatically if `DecisionEngine.decide()` in `src/server/brain/decisionEngine.ts` lists them as a candidate with a score. Without one, people can still open the view themselves.
+**5. Let Overview choose it automatically (optional).** Views are only chosen automatically if `DecisionEngine.decide()` in `src/server/brain/decisionEngine.ts` lists them as a candidate with a score. Without one, people can still open the view themselves.
 
 **6. Check your work.**
 
@@ -111,7 +101,7 @@ The browser tests check every built-in view for cut-off content at 320, 360, 420
 
 If your app already produces OpenTelemetry traces, Sideview can show what really happens instead of what the code suggests:
 
-- Blocks and connections that handled real requests are marked **Observed live**, with their typical response time.
+- Blocks and connections that handled real requests are marked **Seen running**, with their typical response time.
 - If a route becomes clearly faster or slower while you work, the **Speed** view shows the change.
 
 Start Sideview with `sideview . --traces` to enable `POST /v1/traces` on the printed port. The receiver is off by default. It keeps recent spans in memory. Derived route timings may be saved in `.sideview-cache/` unless you add `--no-cache`. Only send local development traces you are comfortable viewing in this browser.

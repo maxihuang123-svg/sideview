@@ -1,0 +1,39 @@
+.settings-sheet {
+  position: fixed;
+  inset: 0 0 0 auto;
+  width: min(100%, 420px);
+  max-width: none;
+  height: 100%;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-left: 1px solid var(--line);
+  background: var(--paper);
+  color: var(--ink);
+  overflow: hidden auto;
+  animation: sheet-in 240ms var(--ease) both;
+}
+.settings-sheet::backdrop { background: var(--scrim); animation: fade 200ms ease both; }
+@keyframes sheet-in { from { opacity: 0; transform: translateX(16px); } }
+
+.settings-body { padding: 0 20px 28px; }
+.settings-head {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 56px;
+  background: var(--paper);
+}
+.settings-head h2 { font-size: 16px; }
+.settings-section { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; padding: 20px 0; border-top: 1px solid var(--line); }
+.settings-section h3 { font-size: 14px; }
+.settings-section > .btn { justify-self: start; }
+.privacy-row { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 12px; }
+.privacy-row span { color: var(--ink-2); font-size: 13px; }
+.settings-hint { color: var(--ink-2); font-size: 13px; overflow-wrap: anywhere; text-wrap: pretty; }
+.settings-hint code { color: var(--ink); font: 12px var(--mono); }
+.settings-fields { display: grid; gap: 8px; }

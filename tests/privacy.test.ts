@@ -239,6 +239,51 @@ describe("project-only startup", () => {
   });
 });
 
+describe("Live preview status", () => {
+  it("only reports a search while automatic detection is enabled", async () => {
+    const request = vi.fn().mockRejectedValue(new Error("No running app"));
+    vi.stubGlobal("fetch", request);
+    const engine = makeEngine(fixture(), { autoPreview: true });
+    await engine.start();
+    const searching = await engine.applyControl({ action: "set_mode", mode: "preview" });
+    expect(searching).toMatchObject({
+      preview: { available: false, autoDetect: true },
+      caption: "Looking for a running app.",
+    });
+    expect(request).toHaveBeenCalled();
+    request.mockClear();
+    const stopped = await engine.applyControl({ action: "set_preview_url", previewUrl: null });
+    expect(stopped.caption).toBe("Live preview is off.");
+    await engine["refreshObservers"](true);
+    expect(request).not.toHaveBeenCalled();
+  });
+
+  it("distinguishes no connection, an unreachable app, sign-in and blocked embedding", async () => {
+    const repo = fixture();
+    const engine = makeEngine(repo);
+    const request = vi.fn();
+    vi.stubGlobal("fetch", request);
+    const live = await engine.applyControl({ action: "set_mode", mode: "preview" });
+    expect(live).toMatchObject({ activeMode: "preview", caption: "Live preview is off.", tone: "idle" });
+    const saved = await engine.handleFileBatch([repo.write(FILE, SOURCE + "\n")]);
+    expect(saved.caption).toBe("Live preview is off.");
+    expect(request).not.toHaveBeenCalled();
+
+    const connect = () => engine.applyControl({ action: "set_preview_url", previewUrl: "http://localhost:5000" });
+    request.mockRejectedValueOnce(new Error("offline"));
+    expect((await connect()).caption).toBe("Waiting for the app to respond.");
+    request.mockResolvedValueOnce(new Response(null, { status: 401 }));
+    expect((await connect()).caption).toBe("This page requires sign-in.");
+    request.mockResolvedValueOnce(new Response(null, { headers: { "X-Frame-Options": "DENY" } }));
+    expect((await connect()).caption).toBe("This page can’t be shown inside Sideview.");
+    request.mockResolvedValueOnce(new Response("Ready"));
+    expect((await connect()).tone).toBe("preview");
+    const disconnected = await engine.applyControl({ action: "set_preview_url", previewUrl: null });
+    expect(disconnected.caption).toBe("Live preview is off.");
+    expect(request).toHaveBeenCalledTimes(4);
+  });
+});
+
 describe("translator data boundary", () => {
   it("does not send session text, source, manual goals or full paths to a configured model", async () => {
     const repo = fixture();

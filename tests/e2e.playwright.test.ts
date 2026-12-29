@@ -77,8 +77,7 @@ function findCutOffContent(): string[] {
   };
 
   for (const el of document.querySelectorAll("#root *")) {
-    // The glow is decoration that bleeds over the edges on purpose
-    if (el.matches(".ambient-glow, .sr-only") || el.closest("defs")) continue;
+    if (el.matches(".sr-only")) continue;
     if (!el.checkVisibility({ opacityProperty: true, visibilityProperty: true })) continue;
     const rect = el.getBoundingClientRect();
     if (rect.width === 0 || rect.height === 0) continue;
@@ -102,7 +101,7 @@ function findCutOffContent(): string[] {
     const range = document.createRange();
     range.selectNodeContents(node);
     const text = range.getBoundingClientRect();
-    const box = parent.closest("button, a, .bp-chip, .sv-badge, .data-field-pill, .data-rel-chip") ?? parent;
+    const box = parent.closest("button, a, .bp-chip, .data-field") ?? parent;
     const boxRect = box.getBoundingClientRect();
     if (text.left < boxRect.left - 1 || text.right > boxRect.right + 1) {
       problems.add(`text "${node.textContent.trim().slice(0, 40)}" runs out of ${describe(box)}`);
@@ -214,7 +213,7 @@ describe.skipIf(!executablePath)("Sideview in a real browser", () => {
       if (msg.type() === "error") browserErrors.push(`console.error: ${msg.text()} (${msg.location().url})`);
     });
     await page.goto(server.url);
-    await page.locator(".sv-dock").waitFor();
+    await page.locator(".sv-tabs").waitFor();
     return page;
   }
 
@@ -275,29 +274,36 @@ describe.skipIf(!executablePath)("Sideview in a real browser", () => {
     cleanups.push(() => server.close());
     const page = await openPage(server, { width, height: 800 });
     const feed = page.getByRole("complementary", { name: "Activity overview" });
-    const next = feed.getByRole("button", { name: "Next update" });
+    const controls = page.getByRole("region", { name: "Demo controls" });
+    const next = controls.getByRole("button", { name: "Next update" });
     const current = feed.locator(".work-current");
-    await feed.getByText("Simulated demo").waitFor();
+    await page.getByText("Simulated demo").waitFor();
     await current.getByText("Updated “Visitor guide”").waitFor();
-    if (width === 320) await feed.getByRole("button", { name: /Earlier activity/ }).click();
-    await feed.getByText("Claude Code", { exact: true }).waitFor();
-    await feed.getByText("Codex", { exact: true }).waitFor();
-    if (width === 320) await feed.getByRole("button", { name: "Hide earlier activity" }).click();
+    expect(await feed.locator(".roster li strong").allTextContents()).toEqual(["Claude Code", "Codex"]);
+    await current.getByText(/asks people to reserve a seat/).waitFor();
+    expect(await feed.locator(".needs-you").count()).toBe(0);
     await next.click();
     await current.getByText("Updated “Room capacity”").waitFor();
-    expect(await current.textContent()).toContain("Visitor guide");
+    expect(await feed.locator(".changes strong").allTextContents()).toEqual(["Visitor guide"]);
     await next.click();
-    await page.locator(".where-to-look", { hasText: "Registration screen" }).waitFor();
+    await page.locator(".where-to-look", { hasText: "registration screen" }).waitFor();
     await expectNothingCutOff(page, "Activity overview at " + width);
     await next.click();
     await current.getByText("A check needs attention").waitFor();
+    await current.getByText("Needs you").waitFor();
     await next.click();
     await current.getByText("The check finished cleanly").waitFor();
-    expect(await current.textContent()).toContain("earlier check reported a problem");
+    expect(await current.textContent()).toContain("blocks a 31st booking");
+    expect(await current.textContent()).toContain("it passed");
+    expect(await feed.getByText("Needs you").count()).toBe(0);
     expect(await page.locator("body").innerText()).not.toMatch(/exec_command|npm test|tool_use|SoundShop/);
-    await feed.getByRole("button", { name: "Start again" }).click();
+    await controls.getByRole("button", { name: "Start again" }).click();
     await current.getByText("Updated “Visitor guide”").waitFor();
+    const earlier = feed.getByRole("button", { name: /Earlier activity/ });
+    await earlier.click();
     expect(await feed.locator(".work-history li").count()).toBe(2);
+    await earlier.click();
+    expect(await feed.locator(".work-history").count()).toBe(0);
     expect(engine.getState()).toMatchObject({ agentContextEnabled: false, activityOnly: false, preview: { baseUrl: null } });
   }, TEST_TIMEOUT);
 
@@ -321,12 +327,12 @@ describe.skipIf(!executablePath)("Sideview in a real browser", () => {
     const page = await openPage(server, { width: 420, height: 820 });
     const other = await openPage(server, { width: 1280, height: 820 });
     await other.getByRole("heading", { name: "Looking up information" }).waitFor();
-    await page.getByText("Recent agent activity").waitFor();
-    expect(await page.locator(".work-brief").innerText()).toContain("Codex asked to look up information. Claude Code asked to read a file.");
+    expect(await page.locator(".roster li strong").allTextContents()).toEqual(["Codex", "Claude Code"]);
+    expect(await page.locator(".roster li span").allTextContents()).toEqual(["Looking up information", "Looking through files"]);
     expect(await page.locator("body").innerText()).not.toContain("SYNTHETIC PRIVATE GOAL");
     await page.getByRole("button", { name: /Actions only/ }).click();
     await page.getByRole("button", { name: "Turn off sessions and clear replay" }).click();
-    await other.getByText("Watching for changes").waitFor();
+    await other.getByRole("heading", { name: "Watching for changes" }).waitFor();
     expect(await other.locator("body").innerText()).not.toContain("Looking up information");
     const save = repo.write("library-opening-hours.docx", "synthetic");
     await engine.handleFileBatch([save]);
@@ -337,7 +343,7 @@ describe.skipIf(!executablePath)("Sideview in a real browser", () => {
     expect(text).not.toContain("Waiting for a change");
     expect(text).not.toContain("Claude Code");
     expect(text).not.toContain("Codex");
-    expect(text).not.toContain("Recent agent activity");
+    expect(await other.locator(".roster").count()).toBe(0);
   }, TEST_TIMEOUT);
 
   it("starts with a product example and reveals data fields and types on request", async () => {
@@ -350,15 +356,16 @@ describe.skipIf(!executablePath)("Sideview in a real browser", () => {
     expect(await page.locator(".data-card-title").allTextContents()).toEqual(["Category", "Product"]);
 
     const product = page.locator(".data-card", { has: page.getByText("Product", { exact: true }) }).last();
-    expect(await product.locator(".data-field-pill").allTextContents()).toEqual(expect.arrayContaining(["Price Cents", "Category ID", "Category"]));
+    expect(await product.locator(".data-field > span:first-child").allTextContents()).toEqual(expect.arrayContaining(["Price Cents", "Category ID", "Category"]));
     expect(await page.locator(".data-field-type").count()).toBe(0);
 
-    await page.getByRole("button", { name: "Plain names" }).click();
-    await page.getByRole("button", { name: "Showing types" }).waitFor();
-    expect(await product.locator(".data-field-pill").allTextContents()).toContain("priceCentsInt");
+    const technical = page.getByRole("button", { name: "Technical names" });
+    await technical.click();
+    expect(await technical.getAttribute("aria-pressed")).toBe("true");
+    expect(await product.locator(".data-field").allTextContents()).toContain("priceCentsInt");
 
-    await page.getByRole("button", { name: "Showing types" }).click();
-    await page.getByRole("button", { name: "Plain names" }).waitFor();
+    await technical.click();
+    expect(await technical.getAttribute("aria-pressed")).toBe("false");
     expect(await page.locator(".data-field-type").count()).toBe(0);
   }, TEST_TIMEOUT);
 
@@ -369,7 +376,7 @@ describe.skipIf(!executablePath)("Sideview in a real browser", () => {
       await page.getByRole("button", { name: "Next demo step" }).click();
       await waitForView(page, mode);
     }
-    expect(await badge(page)).toBe("Auto-following");
+    expect(await badge(page)).toBe("Following live");
   }, TEST_TIMEOUT);
 
   it("runs a local search, adds suggestions and resets the demo at sidebar and desktop widths", async () => {
@@ -383,9 +390,9 @@ describe.skipIf(!executablePath)("Sideview in a real browser", () => {
       return request.abort();
     });
     await page.reload();
-    await page.getByRole("button", { name: "Code", exact: true }).click();
+    await page.getByRole("button", { name: "Show code" }).click();
     await page.getByLabel("Simulated file excerpt").getByText("categoryId", { exact: false }).first().waitFor();
-    await page.getByRole("button", { name: "Hide", exact: true }).click();
+    await page.getByRole("button", { name: "Hide code" }).click();
     await page.setViewportSize({ width: 1280, height: 800 });
     for (const step of ["Check stock", "Connect search", "Try the shop"]) {
       await page.getByRole("button", { name: "Next demo step: " + step }).click();
@@ -397,13 +404,13 @@ describe.skipIf(!executablePath)("Sideview in a real browser", () => {
     expect(await shop.locator("article .name").allTextContents()).toEqual(["Studio Pro Headphones"]);
     await page.getByRole("button", { name: "Next demo step: Add suggestions" }).click();
     await page.getByText("Suggestions", { exact: true }).first().waitFor();
-    await page.getByRole("button", { name: "Live", exact: true }).click();
+    await page.getByRole("button", { name: "Preview", exact: true }).click();
     await shop.getByLabel("Search audio gear").fill("studio");
     await expect.poll(() => shop.locator("#suggestions option").evaluateAll((nodes) =>
       nodes.map((node) => (node as HTMLOptionElement).value))).toEqual(["Studio Pro Headphones"]);
     await page.getByRole("button", { name: "Next demo step: Compare times" }).click();
     await waitForView(page, "speed");
-    await page.getByRole("button", { name: "Run demo again" }).click();
+    await page.getByRole("button", { name: "Start again" }).click();
     await waitForView(page, "data");
     expect(engine.getState().speed.latest).toBeNull();
     expect(outside).toEqual([]);
@@ -423,14 +430,14 @@ describe.skipIf(!executablePath)("Sideview in a real browser", () => {
     await peek.locator("code").waitFor();
     expect(await peek.locator("code").textContent()).toContain('/api/search');
     expect(requested).toHaveLength(1);
-    await page.getByRole("button", { name: "Close code details" }).click();
+    await page.getByRole("button", { name: "Close details" }).click();
   }, TEST_TIMEOUT);
 
   it("draws parallel blocks with connectors that touch their cards, and shows real code on click", async () => {
     const { page } = await openSideview({ stage: 3 });
     await waitForView(page, "blueprint");
 
-    await page.getByRole("button", { name: "Blueprint", exact: true }).click();
+    await page.getByRole("button", { name: "Map", exact: true }).click();
     await page.locator(".bp-card", { hasText: "Search API" }).waitFor();
     // Two tables side by side in one row is what makes the drawing two-dimensional
     const dataRow = page.locator(".bp-layer-row.two-col", { has: page.locator('[data-kind="db"]') });
@@ -599,16 +606,16 @@ describe.skipIf(!executablePath)("Sideview in a real browser", () => {
     await waitForView(page, "speed");
     const liveCaption = await page.locator(".sv-caption").textContent();
 
-    await page.getByRole("button", { name: "Recent story milestones" }).click();
-    const earlier = page.locator(".moment-item", { has: page.locator(".moment-dot.blueprint") }).last();
+    await page.getByRole("button", { name: "Earlier moments", exact: true }).click();
+    const earlier = page.locator('.moment-item[data-kind="blueprint"]').last();
     const summary = await earlier.locator(".moment-text").textContent();
     await earlier.click();
 
-    const bar = page.getByRole("region", { name: "Story replay" });
+    const bar = page.getByRole("region", { name: "Looking back" });
     await bar.getByRole("button", { name: "Back to Live" }).waitFor();
     await waitForView(page, "blueprint");
     await page.locator(".sv-caption", { hasText: summary! }).waitFor();
-    expect(await badge(page)).toBe("Replay");
+    expect(await badge(page)).toBe("Looking back");
     // The old view fades out before it is removed
     await page.locator(".speed-container").waitFor({ state: "detached" });
 
@@ -624,7 +631,7 @@ describe.skipIf(!executablePath)("Sideview in a real browser", () => {
     await waitForView(page, "speed");
     await bar.waitFor({ state: "detached" });
     await page.locator(".sv-caption", { hasText: liveCaption! }).waitFor();
-    expect(await badge(page)).toBe("Auto-following");
+    expect(await badge(page)).toBe("Following live");
   }, TEST_TIMEOUT);
 
   it("answers keyboard shortcuts and keeps demo integrations off", async () => {
@@ -635,12 +642,45 @@ describe.skipIf(!executablePath)("Sideview in a real browser", () => {
     await expect.poll(() => badge(page)).toBe("Pinned");
     expect(engine.getState().control.pinned).toBe(true);
     await page.keyboard.press("a");
-    await expect.poll(() => badge(page)).toBe("Auto-following");
+    await expect.poll(() => badge(page)).toBe("Following live");
 
-    await page.getByRole("button", { name: "Translator & sidebar settings" }).click();
+    await page.getByRole("button", { name: "Privacy & settings" }).click();
     await page.getByText(/Session access and external services are disabled/).waitFor();
     expect(await page.getByLabel("API key").count()).toBe(0);
     expect(await page.getByRole("button", { name: "Save translator" }).count()).toBe(0);
+  }, TEST_TIMEOUT);
+
+  it("keeps keyboard focus inside settings, returns it, and gives every control a usable size and name", async () => {
+    const { page } = await openSideview({ stage: 4, width: 320 });
+    await waitForView(page, "preview");
+    const opener = page.getByRole("button", { name: "Privacy & settings" });
+    await opener.focus();
+    await page.keyboard.press("Enter");
+    const sheet = page.getByRole("dialog", { name: "Sideview settings" });
+    await sheet.waitFor();
+    for (let i = 0; i < 8; i++) {
+      await page.keyboard.press(i < 5 ? "Tab" : "Shift+Tab");
+      expect(await sheet.evaluate((el) => el.contains(document.activeElement))).toBe(true);
+    }
+    await page.keyboard.press("Escape");
+    await sheet.waitFor({ state: "detached" });
+    expect(await opener.evaluate((el) => el === document.activeElement)).toBe(true);
+
+    for (const key of ["a", "1", "2", "3"]) {
+      await page.keyboard.press(key);
+      await page.waitForTimeout(300);
+      expect(await page.evaluate(() => Array.from(document.querySelectorAll<HTMLElement>("#root :is(button, a, select)"))
+        .filter((el) => el.checkVisibility())
+        .flatMap((el) => {
+          const { width, height } = el.getBoundingClientRect();
+          const name = el.getAttribute("aria-label");
+          const visible = el.innerText.trim().replace(/\s+/g, " ").toLowerCase();
+          return [
+            ...(width < 24 || height < 24 ? [`${name ?? visible} is ${width}x${height}`] : []),
+            ...(name && el.tagName !== "SELECT" && !name.toLowerCase().includes(visible) ? [`${name} hides "${visible}"`] : []),
+          ];
+        }))).toEqual([]);
+    }
   }, TEST_TIMEOUT);
 
   it("explains opt-in session access and turns it off immediately across tabs", async () => {
@@ -650,14 +690,14 @@ describe.skipIf(!executablePath)("Sideview in a real browser", () => {
     await second.goto(page.url());
     await second.getByRole("button", { name: /Sessions on/ }).waitFor();
     await engine.handleFileBatch([repo.write("src/server/search.ts", "export function search() { return []; }")]);
-    await second.getByRole("button", { name: "Recent story milestones" }).click();
+    await second.getByRole("button", { name: "Earlier moments", exact: true }).click();
     await second.locator(".moment-item").first().click();
-    await second.getByRole("region", { name: "Story replay" }).waitFor();
+    await second.getByRole("region", { name: "Looking back" }).waitFor();
     await page.getByRole("button", { name: /Sessions on/ }).click();
     await page.getByRole("button", { name: "Turn off sessions and clear replay" }).click();
     await page.getByText(/No session logs or prompts/).waitFor();
     await second.getByRole("button", { name: /Sessions off/ }).waitFor();
-    await second.getByRole("region", { name: "Story replay" }).waitFor({ state: "detached" });
+    await second.getByRole("region", { name: "Looking back" }).waitFor({ state: "detached" });
     expect(engine.getState().moments).toEqual([]);
     expect(engine.getState().agentContext.prompt).toBeNull();
     expect(await second.locator(".sv-title-btn").textContent()).not.toContain("Flower Filters");
@@ -683,9 +723,17 @@ describe.skipIf(!executablePath)("Sideview in a real browser", () => {
     expect(await sheet.getByLabel("API key").inputValue()).toBe("pa1,");
     expect(engine.getState().control).toMatchObject({ pinned: false, autoFollow: true });
 
-    await sheet.getByRole("button", { name: "Anthropic" }).focus();
+    const first = sheet.getByRole("button", { name: "Close settings" });
+    const last = sheet.getByRole("button", { name: "Copy T3 Code settings" });
+    await first.focus();
+    await page.keyboard.press("Shift+Tab");
+    expect(await last.evaluate((el) => el === document.activeElement)).toBe(true);
+    await page.keyboard.press("Tab");
+    expect(await first.evaluate((el) => el === document.activeElement)).toBe(true);
+    await sheet.getByLabel("Live app URL").focus();
     await page.keyboard.press("Escape");
     await sheet.waitFor({ state: "detached" });
+    expect(await page.getByRole("button", { name: /Sessions off/ }).evaluate((el) => el === document.activeElement)).toBe(true);
     await page.keyboard.press(",");
     await sheet.waitFor();
     await page.keyboard.press("Escape");
@@ -723,17 +771,18 @@ describe.skipIf(!executablePath)("Sideview in a real browser", () => {
     await page.keyboard.press("Escape");
     await peek.waitFor({ state: "detached" });
 
-    const scopes = page.getByRole("group", { name: "Blueprint scope" });
-    await scopes.getByRole("button", { name: "Active files" }).click();
+    await page.getByRole("button", { name: "Map", exact: true }).click();
+    const scopes = page.getByRole("group", { name: "Map scope" });
+    await scopes.getByRole("button", { name: "Recent work" }).click();
     await page.locator(".bp-card-title", { hasText: "Bed Overview Screen" }).waitFor();
-    expect(await scopes.getByRole("button", { name: "Active files" }).getAttribute("aria-pressed")).toBe("true");
-    await page.locator(".bp-card-title", { hasText: /^Screens$/ }).waitFor({ state: "detached" });
-    await expectNothingCutOff(page, `Active files at ${width}px`);
+    expect(await scopes.getByRole("button", { name: "Recent work" }).getAttribute("aria-pressed")).toBe("true");
+    await page.locator(".bp-card-title", { hasText: /^Interface$/ }).waitFor({ state: "detached" });
+    await expectNothingCutOff(page, `Recent work at ${width}px`);
     expect(await page.evaluate(findShortenedNames)).toEqual([]);
 
-    await page.getByRole("button", { name: "Auto", exact: true }).click();
+    await page.getByRole("button", { name: "Overview", exact: true }).click();
     await expect.poll(() => titles.allTextContents()).toEqual(["Screens", "Behind the scenes", "Planning", "Watering", "Saved information"]);
-    expect(await badge(page)).toBe("Auto-following");
+    expect(await badge(page)).toBe("Following live");
   }, TEST_TIMEOUT);
 
   it("moves from the overview to the edited files as soon as work begins", async () => {
@@ -745,9 +794,8 @@ describe.skipIf(!executablePath)("Sideview in a real browser", () => {
       'import { listSeeds } from "../../database/seeds";\nexport function planBeds() { return listSeeds().slice(0, 4); }\n'
     );
     await page.locator(".bp-card.building", { hasText: "Plan beds" }).waitFor();
-    expect(
-      await page.getByRole("group", { name: "Blueprint scope" }).getByRole("button", { name: "Active files" }).getAttribute("aria-pressed")
-    ).toBe("true");
+    expect(await page.locator(".sv-title-btn").textContent()).toBe("Garden Planner");
+    await page.locator(".bp-card-title", { hasText: /^Planning$/ }).waitFor({ state: "detached" });
     // The old caption finishes fading out after the graph has already updated.
     await expect.poll(() => page.locator(".sv-caption").textContent()).toContain("Plan beds");
   }, TEST_TIMEOUT);
@@ -762,7 +810,7 @@ describe.skipIf(!executablePath)("Sideview in a real browser", () => {
       'import { listSeeds } from "../../database/seeds";\nexport function planBeds() { return listSeeds().slice(0, 3); }\n'
     );
     await check.waitFor({ timeout: 5000 });
-    expect(await check.textContent()).toContain("Bed overview screen");
+    expect(await check.textContent()).toContain("bed overview screen");
     expect(await check.textContent()).toContain("Plan beds");
     await expectNothingCutOff(page, "Where to look at sidebar width");
     expect(snippets).toEqual([]);
@@ -786,11 +834,18 @@ describe.skipIf(!executablePath)("Sideview in a real browser", () => {
         expect(await page.locator(".bp-card").count()).toBe(6);
         await page.locator(".bp-card", { hasText: "Suggestions API" }).click();
         await page.locator(".code-peek code").waitFor();
+        await page.locator(".code-snippet-box").focus();
+        expect(await page.locator(".code-snippet-box").evaluate((el) => el === document.activeElement)).toBe(true);
+        const restart = page.getByRole("button", { name: "Start again" });
+        await expect.poll(() => restart.evaluate((el) => {
+          const box = el.getBoundingClientRect();
+          return el.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
+        })).toBe(true);
         await expectNothingCutOff(page, `Code Peek at ${width}px`);
         await page.keyboard.press("Escape");
       }
       if (mode === "data") {
-        await page.getByRole("button", { name: "Plain names" }).click();
+        await page.getByRole("button", { name: "Technical names" }).click();
         await page.locator(".data-field-type").first().waitFor();
         await expectNothingCutOff(page, `data types at ${width}px`);
       }
@@ -811,11 +866,11 @@ describe.skipIf(!executablePath)("Sideview in a real browser", () => {
     }
     await real.page.keyboard.press("Escape");
 
-    await page.getByRole("button", { name: "Recent story milestones" }).click();
+    await page.getByRole("button", { name: "Earlier moments", exact: true }).click();
     await page.locator(".moment-item").first().waitFor();
     await expectNothingCutOff(page, `History at ${width}px`);
     await page.locator(".moment-item").last().click();
-    await page.getByRole("region", { name: "Story replay" }).waitFor();
+    await page.getByRole("region", { name: "Looking back" }).waitFor();
     await expectNothingCutOff(page, `Replay at ${width}px`);
   }, TEST_TIMEOUT);
 });

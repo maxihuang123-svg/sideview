@@ -122,7 +122,7 @@ Options:
   -h, --help                Show this help
 
 Project files and offline labels by default. No automatic port probing.
-Use Settings to stop session access, switch to Rules or disconnect Live.
+Use Privacy & settings to stop session access, switch to Rules or disconnect the preview.
 SIDEVIEW_PORT and SIDEVIEW_PREVIEW_URL set the port and explicit preview.
 Optional translator (also in Settings):
   SIDEVIEW_AI_PROVIDER      rules (default), ollama, openai, anthropic or gemini
